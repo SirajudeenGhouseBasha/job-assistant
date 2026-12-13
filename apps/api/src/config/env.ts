@@ -8,6 +8,7 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
+  GEMINI_API_KEY: z.string().optional(),
   RESUME_STORAGE_DIRECTORY: z.string().default('./storage/resumes'),
   GREENHOUSE_BOARD_TOKENS: z.string().default(''),
   LEVER_SITES: z.string().default(''),

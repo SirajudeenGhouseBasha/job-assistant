@@ -51,7 +51,7 @@ docker compose up -d # Start Postgres and Redis
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Required local values are `DATABASE_URL`, `REDIS_URL`, `API_PORT`, and `WEB_ORIGIN`; the example is already configured for Docker Compose. `OPENAI_API_KEY` and Google OAuth settings are intentionally placeholders for later integration modules.
+Copy `.env.example` to `.env`. Required local values are `DATABASE_URL`, `REDIS_URL`, `API_PORT`, and `WEB_ORIGIN`; the example is already configured for Docker Compose. `GEMINI_API_KEY` and Google OAuth settings are optional placeholders for future integration modules. The current job discovery and resume features do not call Gemini.
 
 `RESUME_STORAGE_DIRECTORY` is a private local directory used by the default storage adapter. It is ignored by Git and can later be replaced by an S3 adapter without changing resume business logic.
 

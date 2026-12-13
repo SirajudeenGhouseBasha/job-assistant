@@ -10,7 +10,7 @@ Discovery, normalization, evaluation, resume matching, and draft generation may 
 
 ## Data and external services
 
-PostgreSQL is the system of record; Prisma supplies schema migrations and typed persistence. Redis backs BullMQ queues. Browser automation, OpenAI and Gmail integrations will be adapters with narrow interfaces, keeping external-service failure modes out of core domain services.
+PostgreSQL is the system of record; Prisma supplies schema migrations and typed persistence. Redis backs BullMQ queues. Browser automation, Gemini and Gmail integrations will be adapters with narrow interfaces, keeping external-service failure modes out of core domain services.
 
 ## Initial module map
 
@@ -19,7 +19,7 @@ modules/
 candidate-profile/  resumes/  jobs/  evaluation/
   applications/       outreach/ follow-ups/ reporting/
 integrations/
-  openai/ playwright/ gmail/ job-sources/
+  gemini/ playwright/ gmail/ job-sources/
 workers/
   discovery/ evaluation/ application/ follow-up/
 ```
