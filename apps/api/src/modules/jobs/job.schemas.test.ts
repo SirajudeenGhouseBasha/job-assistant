@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { matchesSearchCriteria } from './job-discovery.service.js';
+import { matchesCandidateExperience, matchesSearchCriteria } from './job-discovery.service.js';
 import { jobListQuerySchema, jobSearchCriteriaSchema } from './job.schemas.js';
 
 describe('job search validation and filters', () => {
@@ -84,5 +84,29 @@ describe('job search validation and filters', () => {
     expect(matchesSearchCriteria(listing, { jobTitles: ['Backend Developer'], technologies: ['TypeScript'] })).toBe(false);
     expect(matchesSearchCriteria(listing, { jobTitles: ['Threat Research Engineer'], technologies: ['React'] })).toBe(false);
     expect(matchesSearchCriteria(listing, { jobTitles: ['Threat Research Engineer'], technologies: ['PostgreSQL'] })).toBe(true);
+  });
+
+  it('filters explicit experience requirements and obvious senior-level titles', () => {
+    const candidateYears = 1.9;
+    expect(matchesCandidateExperience({
+      title: 'Software Engineer',
+      description: 'Requires 3+ years of professional experience.',
+      minimumExperience: null,
+    }, candidateYears)).toBe(false);
+    expect(matchesCandidateExperience({
+      title: 'Software Engineer, New Grad',
+      description: 'No more than 18 months of professional experience.',
+      minimumExperience: null,
+    }, candidateYears)).toBe(false);
+    expect(matchesCandidateExperience({
+      title: 'Staff Software Engineer',
+      description: 'Build reliable services.',
+      minimumExperience: null,
+    }, candidateYears)).toBe(false);
+    expect(matchesCandidateExperience({
+      title: 'Software Engineer',
+      description: 'Build reliable services.',
+      minimumExperience: null,
+    }, candidateYears)).toBe(true);
   });
 });

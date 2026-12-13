@@ -1,13 +1,13 @@
 # AI Job Hunter
 
-An approval-first job hunting assistant. Candidate Profile, Resume Management, and public-board Job Discovery are implemented. AI evaluation, recruiter research, browser automation, and email features are not part of this phase.
+An approval-first job hunting assistant. Candidate Profile, Resume Management, public-board Job Discovery, and profile-based Job Matching are implemented. Applications, recruiter research, browser automation, and email features are not part of this phase.
 
 ## Architecture
 
 ```text
 apps/
   api/                 Express API, Prisma schema, Redis/BullMQ workers
-  web/                 React + Vite candidate and job discovery dashboards
+  web/                 React + Vite candidate, discovery, and job matching dashboards
 packages/
   shared/              Shared Zod schemas and TypeScript types
 infrastructure/        Reserved for future deployment assets
@@ -51,7 +51,7 @@ docker compose up -d # Start Postgres and Redis
 
 ## Configuration
 
-Copy `.env.example` to `.env`. Required local values are `DATABASE_URL`, `REDIS_URL`, `API_PORT`, and `WEB_ORIGIN`; set `WEB_ORIGIN` to the exact dashboard origin(s), comma-separated (for example, `http://localhost:5173,http://127.0.0.1:5173`). These are distinct browser origins. If port 5432 is already in use, change `POSTGRES_PORT` and the port in `DATABASE_URL` to the same unused port. `GEMINI_API_KEY` and Google OAuth settings are optional placeholders for future integration modules. The current job discovery and resume features do not call Gemini.
+Copy `.env.example` to `.env`. Required local values are `DATABASE_URL`, `REDIS_URL`, `API_PORT`, and `WEB_ORIGIN`; set `WEB_ORIGIN` to the exact dashboard origin(s), comma-separated (for example, `http://localhost:5173,http://127.0.0.1:5173`). These are distinct browser origins. If port 5432 is already in use, change `POSTGRES_PORT` and the port in `DATABASE_URL` to the same unused port. Job matching works without AI settings. To enable AI-assisted role and education relevance, configure `JOB_MATCH_AI_BASE_URL`, `JOB_MATCH_AI_API_KEY`, and `JOB_MATCH_AI_MODEL` for an OpenAI-compatible chat-completions endpoint. Provider label, timeout, and weights can also be configured; see [the matching guide](docs/job-matching.md). With no provider or on an AI response failure, validated rule-based matching remains available.
 
 `RESUME_STORAGE_DIRECTORY` is a private local directory used by the default storage adapter. It is ignored by Git and can later be replaced by an S3 adapter without changing resume business logic.
 
@@ -78,6 +78,10 @@ pnpm db:generate
 
 Read [the job discovery guide](docs/job-discovery.md) for provider support, API paths, data handling, queue behavior, and limitations. The discovery APIs use the existing `/api/v1` prefix.
 
+### Job matching
+
+The **Job Matches** dashboard evaluates discovered jobs against the current saved profile, skill records, education, work history, job preferences, and completed resume extractions. Evaluations are processed through BullMQ; profile changes create a new evaluation version. Configure the matching environment variables above if you want AI assistance; otherwise rule-based scoring is used. See [the matching guide](docs/job-matching.md) for endpoints, scoring, setup, and manual verification.
+
 ## Candidate and resume APIs
 
 All endpoints are private API endpoints under `/api/v1`.
@@ -91,6 +95,6 @@ All endpoints are private API endpoints under `/api/v1`.
 
 Uploads are capped at 10 MB, signature-validated rather than trusting names/MIME types, SHA-256 de-duplicated, and stored with randomized keys. Extraction output is always review-required and never updates a candidate profile automatically.
 
-## Next phase
+## Future phases
 
-AI evaluation and resume-to-job matching are intentionally deferred. Discovery stores original source descriptions and uses only deterministic section extraction; no job description is treated as an instruction to an agent.
+Applications, resume customization, recruiter research, browser automation, and email outreach remain out of scope. Do not start a later phase until Phase 4 has been reviewed and approved.

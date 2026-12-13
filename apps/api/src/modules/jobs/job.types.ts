@@ -12,6 +12,7 @@ export type JobSearchCriteria = {
   maximumSalary?: number;
   salaryCurrency?: string;
   employmentTypes?: EmploymentType[];
+  sourceProviders?: string[];
   publishedSince?: string;
 };
 

@@ -13,11 +13,61 @@ const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   REDIS_URL: z.string().url(),
   GEMINI_API_KEY: z.string().optional(),
+  JOB_MATCH_AI_BASE_URL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().url().optional(),
+  ),
+  JOB_MATCH_AI_API_KEY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().optional(),
+  ),
+  JOB_MATCH_AI_MODEL: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  JOB_MATCH_AI_PROVIDER: z.string().trim().min(1).default('openai-compatible'),
+  JOB_MATCH_AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  JOB_MATCH_WEIGHTS: z
+    .string()
+    .default(
+      '{"technicalSkills":30,"experienceRelevance":25,"roleRelevance":15,"locationAndWorkMode":10,"educationAndEligibility":10,"salaryAndEmployment":10}',
+    )
+    .transform((value, context) => {
+      try {
+        return JSON.parse(value) as unknown;
+      } catch {
+        context.addIssue({ code: 'custom', message: 'JOB_MATCH_WEIGHTS must be valid JSON.' });
+        return {};
+      }
+    })
+    .pipe(
+      z
+        .object({
+          technicalSkills: z.number().positive(),
+          experienceRelevance: z.number().positive(),
+          roleRelevance: z.number().positive(),
+          locationAndWorkMode: z.number().positive(),
+          educationAndEligibility: z.number().positive(),
+          salaryAndEmployment: z.number().positive(),
+        })
+        .strict()
+        .refine(
+          (weights) =>
+            Object.values(weights).every((weight) => weight > 0) &&
+            Object.values(weights).reduce((sum, weight) => sum + weight, 0) > 0,
+          {
+            message: 'Matching weights must all be positive.',
+          },
+        ),
+    ),
   RESUME_STORAGE_DIRECTORY: z.string().default('./storage/resumes'),
   GREENHOUSE_BOARD_TOKENS: z.string().default(''),
   LEVER_SITES: z.string().default(''),
   ASHBY_BOARDS: z.string().default(''),
-  JOB_DISCOVERY_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  JOB_DISCOVERY_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
   JOB_DISCOVERY_INTERVAL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 });
 

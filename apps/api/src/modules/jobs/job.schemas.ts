@@ -28,6 +28,7 @@ export const jobSearchCriteriaSchema = z.object({
   maximumSalary: z.coerce.number().min(0).max(1_000_000_000).optional(),
   salaryCurrency: z.string().trim().length(3).transform((value) => value.toUpperCase()).optional(),
   employmentTypes: enumArray(z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'])).optional(),
+  sourceProviders: enumArray(z.enum(['GREENHOUSE', 'LEVER', 'ASHBY', 'LINKEDIN', 'NAUKRI', 'INDEED', 'COMPANY_CAREERS', 'USER_SUPPLIED'])).optional(),
   publishedSince: z.string().datetime().optional(),
 }).strict().refine(
   (criteria) => criteria.minimumExperience == null || criteria.maximumExperience == null || criteria.minimumExperience <= criteria.maximumExperience,
@@ -56,6 +57,7 @@ export const jobListQuerySchema = z.object({
   employmentType: enumArray(z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'])).optional(),
   publishedFrom: z.string().datetime().optional(),
   publishedTo: z.string().datetime().optional(),
+  verifiedSince: z.string().datetime().optional(),
 }).strict().refine(
   (query) => query.minimumExperience == null || query.maximumExperience == null || query.minimumExperience <= query.maximumExperience,
   { message: 'Minimum experience cannot exceed maximum experience.', path: ['minimumExperience'] },

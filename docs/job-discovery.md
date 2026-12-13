@@ -1,6 +1,6 @@
 # Job Discovery Engine
 
-The discovery module uses the candidate profile/preferences as defaults, accepts manual search overrides, normalizes public job-board responses, deduplicates vacancies, and stores them in PostgreSQL. It does not submit applications, perform resume matching, or use an AI model.
+The discovery module uses the candidate profile/preferences as defaults, accepts manual search overrides, normalizes public job-board responses, deduplicates vacancies, and stores them in PostgreSQL. It does not submit applications or evaluate candidates; the separate [Job Matching](./job-matching.md) module evaluates discovered jobs.
 
 ## Public providers
 
@@ -37,6 +37,14 @@ Official provider references:
 - `NOT_CONFIGURED`: no integration or board identifier is enabled.
 - `TEMPORARILY_UNAVAILABLE`: a request failed; prior listings are retained and not expired.
 
+## Dashboard searches
+
+Enter filters and click **Run discovery**; it uses the current form values without requiring **Apply filters** first. Leaving keyword and skills blank uses the saved profile and job preferences. **Apply filters** only filters jobs already stored. A selected source limits which configured providers run; status only filters stored listings. Comma-separated locations are treated as alternatives, including common city aliases; a globally remote listing can match a preferred location.
+
+Title/keyword terms must match the job title, and requested technologies must appear in the title or description. When both are supplied, both facets must match. Explicit manual title/technology terms replace the corresponding saved-profile search terms. For INR, dashboard salary values are entered in lakhs per annum (LPA); the API and database use annual currency amounts. Other currencies are entered as annual amounts in that currency.
+
+After a manual run completes, the dashboard shows only listings verified during that run, rather than unrelated results from an earlier search. Discovery history distinguishes provider listings checked, matches, new/updated jobs, and provider failures. Public boards may omit salary, work arrangement, employment type, or experience; missing source data is not invented. Experience matching uses explicit experience wording and clear seniority labels as conservative cues, so review each source listing before applying.
+
 ## Scheduling and queues
 
 The API starts four BullMQ workers: `job-discovery`, `job-detail-extraction`, `job-verification`, and `job-cleanup`. Provider requests have a 10-second timeout, retry transient HTTP/network failures twice, and use bounded parallelism across sources. Lever listing fetches page through the full public board; exceeding the safety cap fails that source instead of treating a partial response as a complete snapshot.
@@ -65,7 +73,7 @@ Only a successful full board response reconciles missing listings. A timeout, ra
 
 ## Description handling
 
-The source's original description is retained separately from its normalized plain-text description. Public description pages may be refetched through the same provider when the listing is unusually short. A deterministic heading parser extracts labeled responsibilities, required/preferred qualifications, and application instructions. It does not infer missing salary or skills, execute embedded content, or pass job descriptions to an AI agent. HTML is rendered as inert text in the dashboard.
+The source's original description is retained separately from its normalized plain-text description. Public description pages may be refetched through the same provider when the listing is unusually short. A deterministic heading parser extracts labeled responsibilities, required/preferred qualifications, and application instructions. Discovery does not infer missing salary or skills or execute embedded content. When optional AI matching is configured, the isolated matcher may receive job text as untrusted data; see the [matching guide](./job-matching.md). HTML is rendered as inert text in the dashboard.
 
 Salary values retain the provider's stated currency and period. No cross-currency or salary-period conversion is performed. Candidate salary preferences are stored in LPA and compared only with known INR listings; unknown or non-INR salary values are not rejected by those defaults.
 
@@ -73,7 +81,7 @@ Salary values retain the provider's stated currency and period. No cross-currenc
 
 All routes use the existing `/api/v1` prefix:
 
-- `GET /jobs` — validated pagination, sorting, status, keyword, skills, location, source, experience, salary/currency, work arrangement, employment type, and publication-date filters.
+- `GET /jobs` — validated pagination, sorting, status, keyword, skills, location, source, experience, salary/currency, work arrangement, employment type, publication-date, and `verifiedSince` filters.
 - `GET /jobs/:id`, `GET /jobs/stats`, `GET /jobs/sources`
 - `GET /jobs/discovery/history`, `GET /jobs/discovery/queue`
 - `POST /jobs/discovery/run` — enqueue a candidate-default or overridden discovery.

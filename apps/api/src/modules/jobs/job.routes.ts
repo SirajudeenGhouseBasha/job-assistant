@@ -5,6 +5,7 @@ import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getJobQueueCounts, enqueueJobDiscovery, enqueueJobVerification } from './job-queue.service.js';
+import { candidateSeniorityExclusions } from './job-discovery.service.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
 import { historyQuerySchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema } from './job.schemas.js';
 
@@ -30,17 +31,21 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
   if (query.keyword?.length) {
     conditions.push({
       OR: [
-        ...query.keyword.flatMap((keyword) => [
-          { title: { contains: keyword, mode: 'insensitive' as const } },
-          { companyName: { contains: keyword, mode: 'insensitive' as const } },
-          { description: { contains: keyword, mode: 'insensitive' as const } },
-        ]),
+        ...query.keyword.map((keyword) => ({ title: { contains: keyword, mode: 'insensitive' as const } })),
       ],
     });
   }
   if (query.location?.length) {
     conditions.push({
-      OR: locationSearchTerms(query.location).map((location) => ({ location: { contains: location, mode: 'insensitive' as const } })),
+      OR: [
+        ...locationSearchTerms(query.location).map((location) => ({ location: { contains: location, mode: 'insensitive' as const } })),
+        {
+          AND: [
+            { workArrangement: 'REMOTE' },
+            { OR: ['global', 'worldwide', 'anywhere'].map((term) => ({ location: { contains: term, mode: 'insensitive' as const } })) },
+          ],
+        },
+      ],
     });
   }
   if (query.source?.length) conditions.push({ sourceProvider: { in: query.source } });
@@ -93,6 +98,22 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
         ...(query.publishedTo ? { lte: new Date(query.publishedTo) } : {}),
       },
     });
+  }
+  if (query.verifiedSince) conditions.push({ lastVerifiedAt: { gte: new Date(query.verifiedSince) } });
+
+  if (query.status === JobStatus.ACTIVE) {
+    const profile = await prisma.candidateProfile.findFirst({ select: { totalExperienceYears: true } });
+    const years = profile?.totalExperienceYears == null ? null : Number(profile.totalExperienceYears);
+    if (years != null) {
+      const excludedTitles = candidateSeniorityExclusions(years);
+      if (excludedTitles.length) {
+        conditions.push({
+          AND: excludedTitles.map((title) => ({
+            NOT: { title: { contains: title, mode: 'insensitive' as const } },
+          })),
+        });
+      }
+    }
   }
 
   const where: Prisma.JobWhereInput = {

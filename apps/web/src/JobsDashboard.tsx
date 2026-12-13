@@ -59,7 +59,7 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return (body?.pagination ? body : body?.data) as T;
 }
 
-function listQuery(filters: Filters, page: number) {
+function listQuery(filters: Filters, page: number, verifiedSince: string | null) {
   const params = new URLSearchParams({ page: String(page), pageSize: '15', status: filters.status });
   if (filters.keyword) params.set('keyword', filters.keyword);
   if (filters.location) params.set('location', filters.location);
@@ -73,6 +73,7 @@ function listQuery(filters: Filters, page: number) {
   if (filters.maximumSalary) params.set('maximumSalary', String(salaryAmount(filters.maximumSalary, filters.salaryCurrency)));
   if (filters.salaryCurrency) params.set('salaryCurrency', filters.salaryCurrency);
   if (filters.publishedFrom) params.set('publishedFrom', new Date(filters.publishedFrom).toISOString());
+  if (verifiedSince) params.set('verifiedSince', verifiedSince);
   return params.toString();
 }
 
@@ -115,10 +116,11 @@ export function JobsDashboard() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [verifiedSince, setVerifiedSince] = useState<string | null>(null);
   const client = useQueryClient();
   const jobsQuery = useQuery({
-    queryKey: ['jobs', filters, page],
-    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page)}`),
+    queryKey: ['jobs', filters, page, verifiedSince],
+    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince)}`),
     refetchInterval: 15_000,
   });
   const statsQuery = useQuery({ queryKey: ['job-stats'], queryFn: () => api<any>('/jobs/stats'), refetchInterval: 15_000 });
@@ -127,6 +129,7 @@ export function JobsDashboard() {
     queryKey: ['job-history'],
     queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'),
     refetchInterval: activeRunId ? 2_000 : 15_000,
+    refetchIntervalInBackground: Boolean(activeRunId),
   });
   const detailQuery = useQuery({
     queryKey: ['job', selectedId],
@@ -163,12 +166,14 @@ export function JobsDashboard() {
     event.preventDefault();
     setPage(1);
     setFilters({ ...draft });
+    setVerifiedSince(null);
   };
   const historyRuns = historyQuery.data?.data ?? [];
   const trackedRun = historyRuns.find((run: any) => run.id === activeRunId);
   useEffect(() => {
     if (!activeRunId || !trackedRun || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(trackedRun.status)) return;
     setNotice(discoverySummary(trackedRun));
+    setVerifiedSince(trackedRun.startedAt ?? trackedRun.createdAt);
     setActiveRunId(null);
     void refresh();
   }, [activeRunId, trackedRun?.status]);
@@ -176,12 +181,14 @@ export function JobsDashboard() {
   const runFilteredSearch = (searchFilters: Filters) => {
     setPage(1);
     setFilters({ ...searchFilters });
+    setVerifiedSince(new Date().toISOString());
     const criteria: Record<string, unknown> = {};
     if (searchFilters.keyword) criteria.keywords = splitList(searchFilters.keyword);
     if (searchFilters.skills) criteria.technologies = splitList(searchFilters.skills);
     if (searchFilters.location) criteria.locations = splitList(searchFilters.location);
     if (searchFilters.workArrangement) criteria.workArrangements = [searchFilters.workArrangement];
     if (searchFilters.employmentType) criteria.employmentTypes = [searchFilters.employmentType];
+    if (searchFilters.source) criteria.sourceProviders = [searchFilters.source];
     if (searchFilters.minimumExperience) criteria.minimumExperience = Number(searchFilters.minimumExperience);
     if (searchFilters.maximumExperience) criteria.maximumExperience = Number(searchFilters.maximumExperience);
     if (searchFilters.minimumSalary) criteria.minimumSalary = salaryAmount(searchFilters.minimumSalary, searchFilters.salaryCurrency);
@@ -242,12 +249,12 @@ export function JobsDashboard() {
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
               <button className="button" type="submit"><Search size={16}/> Apply filters</button>
-              <button className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" type="button" onClick={() => {setDraft(emptyFilters);setFilters(emptyFilters);setPage(1);}}>Clear</button>
+              <button className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700" type="button" onClick={() => {setDraft(emptyFilters);setFilters(emptyFilters);setVerifiedSince(null);setPage(1);}}>Clear</button>
             </div>
           </form>
 
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Opportunities <span className="ml-1 text-sm font-normal text-slate-500">{result?.pagination?.total ?? ''}</span></h2>
+            <h2 className="text-lg font-semibold">Opportunities{verifiedSince ? ' from this search' : ''} <span className="ml-1 text-sm font-normal text-slate-500">{result?.pagination?.total ?? ''}</span></h2>
             <button onClick={() => void refresh()} className="rounded-lg border bg-white p-2 text-slate-500 hover:text-blue-600" aria-label="Refresh jobs"><RefreshCw size={16}/></button>
           </div>
           {jobsQuery.isLoading ? <LoadingState/> : jobs.length === 0 ? <EmptyState title="No jobs match these filters" description="Adjust the filters or clear them to see more listings. A completed run's checked and matched counts appear in Discovery history."/> : (

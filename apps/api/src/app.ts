@@ -9,6 +9,7 @@ import { healthRouter } from './modules/health/health.routes.js';
 import { candidateRouter } from './modules/candidate/candidate.routes.js';
 import { resumeRouter } from './modules/resumes/resume.routes.js';
 import { jobRouter } from './modules/jobs/job.routes.js';
+import { jobMatchingRouter } from './modules/job-matching/job-matching.routes.js';
 
 export function createApp() {
   const app = express();
@@ -21,6 +22,7 @@ export function createApp() {
   app.use('/api/v1', candidateRouter);
   app.use('/api/v1', resumeRouter);
   app.use('/api/v1', jobRouter);
+  app.use('/api/v1', jobMatchingRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 

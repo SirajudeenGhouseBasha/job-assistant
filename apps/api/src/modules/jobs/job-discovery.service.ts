@@ -82,7 +82,7 @@ export function matchesSearchCriteria(job: {
   publishedAt: Date | null;
 }, criteria: JobSearchCriteria) {
   const searchableText = `${job.title}\n${job.description}`;
-  if (criteria.keywords?.length && !includesAny(searchableText, criteria.keywords)) return false;
+  if (criteria.keywords?.length && !includesAny(job.title, criteria.keywords)) return false;
   if (criteria.jobTitles?.length && !includesAny(job.title, criteria.jobTitles)) return false;
   if (criteria.technologies?.length && !includesAny(searchableText, criteria.technologies)) return false;
   const globalRemote = job.workArrangement === 'REMOTE' && /\b(global|worldwide|anywhere)\b/i.test(job.location ?? '');
@@ -132,8 +132,47 @@ function candidateCriteria(profile: CandidateSearchData): JobSearchCriteria {
   };
 }
 
-function matchesCandidateExperience(job: { minimumExperience: number | null }, years: number | null) {
-  return years == null || job.minimumExperience == null || job.minimumExperience <= years;
+function experienceYears(value: string, unit: string) {
+  const amount = Number(value);
+  return unit.toLowerCase().startsWith('month') ? amount / 12 : amount;
+}
+
+export function candidateSeniorityExclusions(years: number) {
+  const excludedTitles = years < 5 ? ['Staff', 'Principal', 'Director', 'Head', 'Vice President'] : [];
+  if (years < 3) excludedTitles.push('Senior', 'Lead', 'Manager');
+  return excludedTitles;
+}
+
+function descriptionExperience(description: string, pattern: RegExp, valueIndex: number, unitIndex: number) {
+  const match = pattern.exec(description);
+  return match?.[valueIndex] && match[unitIndex]
+    ? experienceYears(match[valueIndex], match[unitIndex])
+    : null;
+}
+
+export function matchesCandidateExperience(
+  job: { title: string; description: string; minimumExperience: number | null },
+  years: number | null,
+) {
+  if (years == null) return true;
+  if (job.minimumExperience != null && job.minimumExperience > years) return false;
+
+  const minimumFromDescription =
+    descriptionExperience(job.description, /(?:at least|minimum(?: of)?|more than)\s*(\d+(?:\.\d+)?)\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2) ??
+    descriptionExperience(job.description, /(\d+(?:\.\d+)?)\s*\+\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2) ??
+    descriptionExperience(job.description, /(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*\d+(?:\.\d+)?\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2);
+  if (minimumFromDescription != null && minimumFromDescription > years) return false;
+
+  const maximumFromDescription = descriptionExperience(
+    job.description,
+    /(?:no more than|at most|up to|less than|maximum(?: of)?)\s*(\d+(?:\.\d+)?)\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i,
+    1,
+    2,
+  );
+  if (maximumFromDescription != null && years > maximumFromDescription) return false;
+
+  if (candidateSeniorityExclusions(years).some((term) => job.title.toLocaleLowerCase().includes(term.toLocaleLowerCase()))) return false;
+  return true;
 }
 
 async function forEachLimit<T>(items: T[], concurrency: number, task: (item: T) => Promise<void>) {
@@ -222,7 +261,12 @@ export class JobDiscoveryService {
       if (![...(criteria.keywords ?? []), ...(criteria.jobTitles ?? []), ...(criteria.technologies ?? [])].some((term) => term.trim())) {
         throw new AppError(409, 'Add a preferred job title or technical skill before discovering jobs.');
       }
-      const sources = await prisma.jobSource.findMany({ where: { enabled: true } });
+      const sources = await prisma.jobSource.findMany({
+        where: {
+          enabled: true,
+          ...(criteria.sourceProviders?.length ? { provider: { in: criteria.sourceProviders } } : {}),
+        },
+      });
       const providerSources = sources.flatMap((source): { source: JobProviderSource; provider: JobSourceProvider }[] => {
         const provider = this.providerResolver(source.provider);
         return provider ? [{

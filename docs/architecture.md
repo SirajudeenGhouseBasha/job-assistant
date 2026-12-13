@@ -28,6 +28,10 @@ workers/
 
 The `modules/jobs` domain owns provider contracts, normalization, deduplication, persistence, search filtering, and source verification. Public ATS board adapters implement one `JobSourceProvider` contract; the discovery service isolates provider failures and only expires source listings after a successful complete provider snapshot. `JobSourceListing` retains per-board availability so a vacancy still listed by another configured board remains active.
 
-BullMQ queues are separate for discovery, detail extraction, verification, and history cleanup. Workers start with the API process. Daily discovery scheduling is opt-in through `JOB_DISCOVERY_ENABLED`; repeated identical searches share a Redis lock. Public job descriptions remain untrusted input and are only parsed as inert text—no AI or action execution is performed.
+BullMQ queues are separate for discovery, detail extraction, verification, history cleanup, and job matching. Workers start with the API process. Daily discovery scheduling is opt-in through `JOB_DISCOVERY_ENABLED`; repeated identical searches share a Redis lock. Public job descriptions remain untrusted input and are only parsed as inert text, or passed as data to the isolated matching evaluator; they are never treated as instructions or used to trigger actions.
 
 Provider support and configuration instructions are documented in [the job discovery guide](./job-discovery.md).
+
+## Job matching
+
+`modules/job-matching` fingerprints the saved candidate profile and completed resume extractions, calculates transparent weighted match factors, evaluates explicit eligibility constraints, and stores one evaluation per job/profile version. A BullMQ worker processes evaluations with retries. The optional OpenAI-compatible evaluator supplies only validated role/education factor suggestions; factual skill evidence, eligibility, explanations, and final weighted score are computed by the application. Missing provider configuration or provider errors fall back to deterministic analysis.

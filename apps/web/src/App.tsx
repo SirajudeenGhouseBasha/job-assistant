@@ -3,13 +3,14 @@ import { BriefcaseBusiness, CheckCircle2, FileText, GraduationCap, LayoutDashboa
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { JobsDashboard } from './JobsDashboard';
+import { JobMatchesDashboard } from './JobMatchesDashboard';
 
 declare namespace JSX {
   type Element = ReactNode;
 }
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
-type Tab = 'overview' | 'personal' | 'experience' | 'education' | 'skills' | 'preferences' | 'resumes' | 'jobs';
+type Tab = 'overview' | 'personal' | 'experience' | 'education' | 'skills' | 'preferences' | 'resumes' | 'jobs' | 'matches';
 type Profile = Record<string, any> & { educations?: any[]; workExperiences?: any[]; skills?: any[]; jobPreference?: any; resumes?: any[] };
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -24,6 +25,7 @@ const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = 
   { label: 'Experience', tab: 'experience', icon: BriefcaseBusiness }, { label: 'Education', tab: 'education', icon: GraduationCap },
   { label: 'Technical skills', tab: 'skills', icon: Wrench }, { label: 'Job preferences', tab: 'preferences', icon: MapPin },
   { label: 'Resume library', tab: 'resumes', icon: FileText }, { label: 'Job discovery', tab: 'jobs', icon: BriefcaseBusiness },
+  { label: 'Job Matches', tab: 'matches', icon: Sparkles },
 ];
 
 export function App() {
@@ -54,6 +56,9 @@ function Page({ tab, profile, invalidate, navigate }: { tab: Tab; profile: Profi
   if (tab === 'skills') return <Skills profile={profile} invalidate={invalidate}/>;
   if (tab === 'preferences') return <Preferences profile={profile} invalidate={invalidate}/>;
   if (tab === 'jobs') return <JobsDashboard/>;
+  if (tab === 'matches') return profile
+    ? <JobMatchesDashboard/>
+    : <Empty title="Create your profile first" description="Job matching uses your saved skills, experience, education, and preferences." action="Add personal information" onClick={() => navigate('personal')}/>;
   return <Resumes profile={profile} invalidate={invalidate}/>;
 }
 

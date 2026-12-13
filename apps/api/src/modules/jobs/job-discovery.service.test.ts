@@ -112,13 +112,18 @@ describe('JobDiscoveryService provider isolation', () => {
     await service.discover('manual-run', {
       keywords: ['Backend Engineer'],
       technologies: ['PostgreSQL'],
+      sourceProviders: ['LEVER'],
     });
 
+    expect(mocks.sourceFindMany).toHaveBeenCalledWith({
+      where: { enabled: true, provider: { in: ['LEVER'] } },
+    });
     expect(searchedCriteria[0]).toMatchObject({
       keywords: ['Backend Engineer'],
       jobTitles: [],
       technologies: ['PostgreSQL'],
       locations: ['Chennai'],
+      sourceProviders: ['LEVER'],
     });
   });
 });
