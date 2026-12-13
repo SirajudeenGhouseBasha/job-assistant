@@ -1,0 +1,30 @@
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { logger } from './lib/logger.js';
+import { prisma } from './lib/prisma.js';
+import { redis } from './lib/redis.js';
+import { startJobWorkers, stopJobWorkers } from './workers/job-discovery.worker.js';
+
+const app = createApp();
+const server = app.listen(env.API_PORT, () => {
+  logger.info({ port: env.API_PORT }, 'API server started');
+});
+
+try {
+  await startJobWorkers();
+} catch (error) {
+  logger.fatal({ err: error }, 'Unable to start background job workers');
+  server.close(() => process.exit(1));
+}
+
+async function shutdown(signal: string) {
+  logger.info({ signal }, 'Shutting down API server');
+  server.close(async () => {
+    await stopJobWorkers();
+    await Promise.all([prisma.$disconnect(), redis.quit()]);
+    process.exit(0);
+  });
+}
+
+process.on('SIGINT', () => void shutdown('SIGINT'));
+process.on('SIGTERM', () => void shutdown('SIGTERM'));

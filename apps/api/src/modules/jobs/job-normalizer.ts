@@ -1,0 +1,131 @@
+import type { EmploymentType, WorkMode } from '@prisma/client';
+
+import { JobDescriptionExtractor, toPlainText } from './job-description-extractor.js';
+import type { JobProviderSource, RawJob } from './job.types.js';
+
+export type NormalizedJob = {
+  externalJobId: string | null;
+  title: string;
+  companyName: string;
+  companyWebsite: string | null;
+  companyCareersUrl: string | null;
+  description: string;
+  sourceDescription: string;
+  responsibilities: string[];
+  requiredQualifications: string[];
+  preferredQualifications: string[];
+  applicationInstructions: string | null;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  minimumExperience: number | null;
+  maximumExperience: number | null;
+  minimumSalary: number | null;
+  maximumSalary: number | null;
+  salaryCurrency: string | null;
+  salaryPeriod: string | null;
+  location: string | null;
+  workArrangement: WorkMode | null;
+  employmentType: EmploymentType | null;
+  originalUrl: string;
+  applicationUrl: string | null;
+  canonicalUrl: string | null;
+  publishedAt: Date | null;
+  sourceProvider: string;
+  sourceId: string;
+};
+
+function safeUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function canonicalize(value: string): string | null {
+  const parsed = safeUrl(value);
+  if (!parsed) return null;
+  const url = new URL(parsed);
+  url.hash = '';
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(utm_.+|source|ref|gh_src)$/i.test(key)) url.searchParams.delete(key);
+  }
+  url.pathname = url.pathname.replace(/\/+$/, '') || '/';
+  return url.toString().replace(/\/$/, '');
+}
+
+function workMode(value: string | null | undefined): WorkMode | null {
+  if (!value) return null;
+  const mode = value.toLowerCase();
+  if (mode.includes('remote')) return 'REMOTE';
+  if (mode.includes('hybrid')) return 'HYBRID';
+  if (mode.includes('onsite') || mode.includes('on-site') || mode.includes('office')) return 'ONSITE';
+  return null;
+}
+
+function employmentType(value: string | null | undefined): EmploymentType | null {
+  if (!value) return null;
+  const type = value.toLowerCase();
+  if (type.includes('intern')) return 'INTERNSHIP';
+  if (type.includes('contract') || type.includes('temporary') || type.includes('freelance')) return 'CONTRACT';
+  if (type.includes('part')) return 'PART_TIME';
+  if (type.includes('full') || type.includes('permanent')) return 'FULL_TIME';
+  return null;
+}
+
+function finite(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function parseDate(value: string | Date | null | undefined): Date | null {
+  if (!value) return null;
+  const parsed = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+export class JobNormalizer {
+  private readonly descriptionExtractor = new JobDescriptionExtractor();
+
+  normalize(raw: RawJob, source: JobProviderSource): NormalizedJob | null {
+    const title = toPlainText(raw.title);
+    const companyName = toPlainText(raw.companyName);
+    const originalUrl = safeUrl(raw.originalUrl);
+    if (!title || !companyName || !originalUrl) return null;
+
+    const sourceDescription = raw.rawDescription ?? raw.description ?? '';
+    const description = toPlainText(raw.description ?? sourceDescription);
+    const extracted = this.descriptionExtractor.extract(sourceDescription);
+    const applicationUrl = safeUrl(raw.applicationUrl);
+    const externalJobId = raw.externalJobId == null ? null : String(raw.externalJobId).trim() || null;
+
+    return {
+      externalJobId,
+      title,
+      companyName,
+      companyWebsite: safeUrl(raw.companyWebsite),
+      companyCareersUrl: safeUrl(raw.companyCareersUrl),
+      description,
+      sourceDescription,
+      ...extracted,
+      requiredSkills: [...new Set((raw.requiredSkills ?? []).map(toPlainText).filter(Boolean))],
+      preferredSkills: [...new Set((raw.preferredSkills ?? []).map(toPlainText).filter(Boolean))],
+      minimumExperience: finite(raw.minimumExperience),
+      maximumExperience: finite(raw.maximumExperience),
+      minimumSalary: finite(raw.minimumSalary),
+      maximumSalary: finite(raw.maximumSalary),
+      salaryCurrency: raw.salaryCurrency?.trim().toUpperCase() || null,
+      salaryPeriod: raw.salaryPeriod?.trim() || null,
+      location: toPlainText(raw.location) || null,
+      workArrangement: workMode(raw.workArrangement),
+      employmentType: employmentType(raw.employmentType),
+      originalUrl,
+      applicationUrl,
+      canonicalUrl: canonicalize(originalUrl),
+      publishedAt: parseDate(raw.publishedAt),
+      sourceProvider: source.provider,
+      sourceId: source.id,
+    };
+  }
+}

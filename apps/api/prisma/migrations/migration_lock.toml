@@ -1,0 +1,2 @@
+# Prisma migration history is managed against PostgreSQL.
+provider = "postgresql"

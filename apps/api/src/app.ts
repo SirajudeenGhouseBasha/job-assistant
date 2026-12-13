@@ -1,0 +1,28 @@
+import cors from 'cors';
+import express from 'express';
+import { pinoHttp } from 'pino-http';
+
+import { env } from './config/env.js';
+import { logger } from './lib/logger.js';
+import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
+import { healthRouter } from './modules/health/health.routes.js';
+import { candidateRouter } from './modules/candidate/candidate.routes.js';
+import { resumeRouter } from './modules/resumes/resume.routes.js';
+import { jobRouter } from './modules/jobs/job.routes.js';
+
+export function createApp() {
+  const app = express();
+
+  app.use(pinoHttp({ logger }));
+  app.use(cors({ origin: env.WEB_ORIGIN }));
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use('/api/v1', healthRouter);
+  app.use('/api/v1', candidateRouter);
+  app.use('/api/v1', resumeRouter);
+  app.use('/api/v1', jobRouter);
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.local
+coverage/
+.pnpm-store/
+apps/api/prisma/dev.db
+storage/
+apps/api/storage/

@@ -1,0 +1,69 @@
+import { z } from 'zod';
+
+const enumArray = <T extends z.ZodTypeAny>(item: T) =>
+  z.preprocess(
+    (value) => typeof value === 'string' ? value.split(',').map((entry) => entry.trim()).filter(Boolean) : value,
+    z.array(item).max(30),
+  );
+
+const stringArray = z.preprocess(
+  (value) => typeof value === 'string' ? value.split(',').map((entry) => entry.trim()).filter(Boolean) : value,
+  z.array(z.string().trim().min(1).max(120)).max(30),
+);
+
+export const jobSearchCriteriaSchema = z.object({
+  keywords: stringArray.optional(),
+  jobTitles: stringArray.optional(),
+  technologies: stringArray.optional(),
+  minimumExperience: z.coerce.number().min(0).max(80).optional(),
+  maximumExperience: z.coerce.number().min(0).max(80).optional(),
+  locations: stringArray.optional(),
+  workArrangements: enumArray(z.enum(['REMOTE', 'HYBRID', 'ONSITE'])).optional(),
+  minimumSalary: z.coerce.number().min(0).max(1_000_000_000).optional(),
+  maximumSalary: z.coerce.number().min(0).max(1_000_000_000).optional(),
+  salaryCurrency: z.string().trim().length(3).transform((value) => value.toUpperCase()).optional(),
+  employmentTypes: enumArray(z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'])).optional(),
+  publishedSince: z.string().datetime().optional(),
+}).strict().refine(
+  (criteria) => criteria.minimumExperience == null || criteria.maximumExperience == null || criteria.minimumExperience <= criteria.maximumExperience,
+  { message: 'Minimum experience cannot exceed maximum experience.', path: ['minimumExperience'] },
+).refine(
+  (criteria) => criteria.minimumSalary == null || criteria.maximumSalary == null || criteria.minimumSalary <= criteria.maximumSalary,
+  { message: 'Minimum salary cannot exceed maximum salary.', path: ['minimumSalary'] },
+);
+
+export const jobListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+  sortBy: z.enum(['firstDiscoveredAt', 'publishedAt', 'title', 'companyName', 'updatedAt']).default('firstDiscoveredAt'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  status: z.enum(['ACTIVE', 'EXPIRED', 'SAVED', 'IRRELEVANT']).default('ACTIVE'),
+  keyword: z.string().trim().max(120).optional(),
+  location: z.string().trim().max(120).optional(),
+  source: enumArray(z.string().trim().min(1).max(40)).optional(),
+  skills: stringArray.optional(),
+  minimumExperience: z.coerce.number().min(0).max(80).optional(),
+  maximumExperience: z.coerce.number().min(0).max(80).optional(),
+  minimumSalary: z.coerce.number().min(0).max(1_000_000_000).optional(),
+  maximumSalary: z.coerce.number().min(0).max(1_000_000_000).optional(),
+  salaryCurrency: z.string().trim().length(3).transform((value) => value.toUpperCase()).optional(),
+  workArrangement: enumArray(z.enum(['REMOTE', 'HYBRID', 'ONSITE'])).optional(),
+  employmentType: enumArray(z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'])).optional(),
+  publishedFrom: z.string().datetime().optional(),
+  publishedTo: z.string().datetime().optional(),
+}).strict().refine(
+  (query) => query.minimumExperience == null || query.maximumExperience == null || query.minimumExperience <= query.maximumExperience,
+  { message: 'Minimum experience cannot exceed maximum experience.', path: ['minimumExperience'] },
+).refine(
+  (query) => query.minimumSalary == null || query.maximumSalary == null || query.minimumSalary <= query.maximumSalary,
+  { message: 'Minimum salary cannot exceed maximum salary.', path: ['minimumSalary'] },
+);
+
+export const jobStatusSchema = z.object({
+  status: z.enum(['ACTIVE', 'EXPIRED', 'SAVED', 'IRRELEVANT']),
+}).strict();
+
+export const historyQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+}).strict();

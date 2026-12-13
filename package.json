@@ -1,0 +1,21 @@
+{
+  "name": "ai-job-hunter",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.28.1",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @ai-job-hunter/api --filter @ai-job-hunter/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @ai-job-hunter/api test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @ai-job-hunter/api prisma:generate",
+    "db:migrate": "pnpm --filter @ai-job-hunter/api prisma:migrate",
+    "db:deploy": "pnpm --filter @ai-job-hunter/api prisma:deploy"
+  },
+  "devDependencies": {
+    "prettier": "^3.5.3",
+    "typescript": "^5.8.3"
+  }
+}
