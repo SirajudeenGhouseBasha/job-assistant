@@ -60,6 +60,14 @@ function includesAny(text: string, values: string[]) {
   return values.some((value) => value.trim() && searchable.includes(value.trim().toLocaleLowerCase()));
 }
 
+function normalizeLocation(value: string) {
+  return value
+    .toLocaleLowerCase()
+    .replace(/\bbengaluru\b/g, 'bangalore')
+    .replace(/\bbombay\b/g, 'mumbai')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
 export function matchesSearchCriteria(job: {
   title: string;
   description: string;
@@ -73,10 +81,20 @@ export function matchesSearchCriteria(job: {
   salaryCurrency: string | null;
   publishedAt: Date | null;
 }, criteria: JobSearchCriteria) {
-  const terms = [...(criteria.keywords ?? []), ...(criteria.jobTitles ?? []), ...(criteria.technologies ?? [])];
-  if (terms.length && !includesAny(`${job.title}\n${job.description}`, terms)) return false;
-  if (criteria.locations?.length && job.location && !includesAny(job.location, criteria.locations)) return false;
-  if (criteria.workArrangements?.length && job.workArrangement && !criteria.workArrangements.some((mode) => mode === job.workArrangement)) return false;
+  const searchableText = `${job.title}\n${job.description}`;
+  if (criteria.keywords?.length && !includesAny(searchableText, criteria.keywords)) return false;
+  if (criteria.jobTitles?.length && !includesAny(job.title, criteria.jobTitles)) return false;
+  if (criteria.technologies?.length && !includesAny(searchableText, criteria.technologies)) return false;
+  const globalRemote = job.workArrangement === 'REMOTE' && /\b(global|worldwide|anywhere)\b/i.test(job.location ?? '');
+  if (criteria.locations?.length) {
+    if (!job.location) return false;
+    if (!globalRemote && !includesAny(normalizeLocation(job.location), criteria.locations.map(normalizeLocation))) return false;
+  }
+  if (
+    criteria.workArrangements?.length &&
+    job.workArrangement &&
+    !criteria.workArrangements.some((mode) => mode === job.workArrangement)
+  ) return false;
   if (criteria.employmentTypes?.length && job.employmentType && !criteria.employmentTypes.some((type) => type === job.employmentType)) return false;
   if (criteria.minimumExperience != null && job.maximumExperience != null && job.maximumExperience < criteria.minimumExperience) return false;
   if (criteria.maximumExperience != null && job.minimumExperience != null && job.minimumExperience > criteria.maximumExperience) return false;
@@ -189,7 +207,18 @@ export class JobDiscoveryService {
             }
           : null,
       });
-      const criteria = { ...defaults, ...overrides };
+      const hasSearchTermOverrides = [overrides.keywords, overrides.jobTitles, overrides.technologies]
+        .some((terms) => terms?.some((term) => term.trim()));
+      const criteria: JobSearchCriteria = {
+        ...defaults,
+        ...overrides,
+        ...(hasSearchTermOverrides
+          ? {
+              jobTitles: overrides.jobTitles ?? [],
+              technologies: overrides.technologies ?? [],
+            }
+          : {}),
+      };
       if (![...(criteria.keywords ?? []), ...(criteria.jobTitles ?? []), ...(criteria.technologies ?? [])].some((term) => term.trim())) {
         throw new AppError(409, 'Add a preferred job title or technical skill before discovering jobs.');
       }

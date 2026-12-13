@@ -7,7 +7,12 @@ const enumArray = <T extends z.ZodTypeAny>(item: T) =>
   );
 
 const stringArray = z.preprocess(
-  (value) => typeof value === 'string' ? value.split(',').map((entry) => entry.trim()).filter(Boolean) : value,
+  (value) => {
+    const entries = typeof value === 'string' ? [value] : Array.isArray(value) ? value : null;
+    return entries
+      ? entries.flatMap((entry) => typeof entry === 'string' ? entry.split(',').map((part) => part.trim()).filter(Boolean) : [entry])
+      : value;
+  },
   z.array(z.string().trim().min(1).max(120)).max(30),
 );
 
@@ -38,8 +43,8 @@ export const jobListQuerySchema = z.object({
   sortBy: z.enum(['firstDiscoveredAt', 'publishedAt', 'title', 'companyName', 'updatedAt']).default('firstDiscoveredAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   status: z.enum(['ACTIVE', 'EXPIRED', 'SAVED', 'IRRELEVANT']).default('ACTIVE'),
-  keyword: z.string().trim().max(120).optional(),
-  location: z.string().trim().max(120).optional(),
+  keyword: stringArray.optional(),
+  location: stringArray.optional(),
   source: enumArray(z.string().trim().min(1).max(40)).optional(),
   skills: stringArray.optional(),
   minimumExperience: z.coerce.number().min(0).max(80).optional(),

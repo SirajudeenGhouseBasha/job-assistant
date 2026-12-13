@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowDownUp, BriefcaseBusiness, ExternalLink, Filter, LoaderCircle, MapPin, RefreshCw, Search, Sparkles, X } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
@@ -56,7 +56,7 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   });
   const body = response.status === 204 ? null : await response.json();
   if (!response.ok) throw new Error(body?.message ?? body?.error ?? 'Request failed.');
-  return body?.data as T;
+  return (body?.pagination ? body : body?.data) as T;
 }
 
 function listQuery(filters: Filters, page: number) {
@@ -69,11 +69,27 @@ function listQuery(filters: Filters, page: number) {
   if (filters.employmentType) params.set('employmentType', filters.employmentType);
   if (filters.minimumExperience) params.set('minimumExperience', filters.minimumExperience);
   if (filters.maximumExperience) params.set('maximumExperience', filters.maximumExperience);
-  if (filters.minimumSalary) params.set('minimumSalary', filters.minimumSalary);
-  if (filters.maximumSalary) params.set('maximumSalary', filters.maximumSalary);
+  if (filters.minimumSalary) params.set('minimumSalary', String(salaryAmount(filters.minimumSalary, filters.salaryCurrency)));
+  if (filters.maximumSalary) params.set('maximumSalary', String(salaryAmount(filters.maximumSalary, filters.salaryCurrency)));
   if (filters.salaryCurrency) params.set('salaryCurrency', filters.salaryCurrency);
   if (filters.publishedFrom) params.set('publishedFrom', new Date(filters.publishedFrom).toISOString());
   return params.toString();
+}
+
+function splitList(value: string) {
+  return value.split(',').map((entry) => entry.trim()).filter(Boolean);
+}
+
+function salaryAmount(value: string, currency: string) {
+  const amount = Number(value);
+  return currency.trim().toUpperCase() === 'INR' ? amount * 100_000 : amount;
+}
+
+function discoverySummary(run: any) {
+  if (run.status === 'FAILED') return `Discovery failed: ${run.error ?? 'see run details.'}`;
+  const stats = run.stats ?? {};
+  const failed = stats.providersFailed ?? 0;
+  return `${stats.matchedListings ?? 0} matched from ${stats.fetchedListings ?? 0} listings; ${stats.newJobs ?? 0} new, ${stats.updatedJobs ?? 0} refreshed; ${stats.providersSucceeded ?? 0}/${stats.providersAttempted ?? 0} sources succeeded${failed ? ` (${failed} failed)` : ''}.`;
 }
 
 const emptyFilters: Filters = {
@@ -98,6 +114,7 @@ export function JobsDashboard() {
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const client = useQueryClient();
   const jobsQuery = useQuery({
     queryKey: ['jobs', filters, page],
@@ -106,7 +123,11 @@ export function JobsDashboard() {
   });
   const statsQuery = useQuery({ queryKey: ['job-stats'], queryFn: () => api<any>('/jobs/stats'), refetchInterval: 15_000 });
   const sourceQuery = useQuery({ queryKey: ['job-sources'], queryFn: () => api<any[]>('/jobs/sources'), refetchInterval: 60_000 });
-  const historyQuery = useQuery({ queryKey: ['job-history'], queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'), refetchInterval: 15_000 });
+  const historyQuery = useQuery({
+    queryKey: ['job-history'],
+    queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'),
+    refetchInterval: activeRunId ? 2_000 : 15_000,
+  });
   const detailQuery = useQuery({
     queryKey: ['job', selectedId],
     queryFn: () => api<Job>(`/jobs/${selectedId}`),
@@ -124,7 +145,8 @@ export function JobsDashboard() {
       body: JSON.stringify(criteria),
     }),
     onSuccess: async (result) => {
-      setNotice(result.duplicate ? 'An identical discovery is already queued or running.' : 'Discovery queued. Results will appear as sources finish.');
+      setActiveRunId(result.runId);
+      setNotice(result.duplicate ? 'An identical discovery is already queued or running.' : 'Discovery queued. Follow its status below.');
       await refresh();
     },
   });
@@ -142,19 +164,30 @@ export function JobsDashboard() {
     setPage(1);
     setFilters({ ...draft });
   };
-  const runFilteredSearch = () => {
+  const historyRuns = historyQuery.data?.data ?? [];
+  const trackedRun = historyRuns.find((run: any) => run.id === activeRunId);
+  useEffect(() => {
+    if (!activeRunId || !trackedRun || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(trackedRun.status)) return;
+    setNotice(discoverySummary(trackedRun));
+    setActiveRunId(null);
+    void refresh();
+  }, [activeRunId, trackedRun?.status]);
+
+  const runFilteredSearch = (searchFilters: Filters) => {
+    setPage(1);
+    setFilters({ ...searchFilters });
     const criteria: Record<string, unknown> = {};
-    if (filters.keyword) criteria.keywords = [filters.keyword];
-    if (filters.skills) criteria.technologies = filters.skills.split(',').map((skill) => skill.trim()).filter(Boolean);
-    if (filters.location) criteria.locations = [filters.location];
-    if (filters.workArrangement) criteria.workArrangements = [filters.workArrangement];
-    if (filters.employmentType) criteria.employmentTypes = [filters.employmentType];
-    if (filters.minimumExperience) criteria.minimumExperience = Number(filters.minimumExperience);
-    if (filters.maximumExperience) criteria.maximumExperience = Number(filters.maximumExperience);
-    if (filters.minimumSalary) criteria.minimumSalary = Number(filters.minimumSalary);
-    if (filters.maximumSalary) criteria.maximumSalary = Number(filters.maximumSalary);
-    if (filters.salaryCurrency) criteria.salaryCurrency = filters.salaryCurrency;
-    if (filters.publishedFrom) criteria.publishedSince = new Date(filters.publishedFrom).toISOString();
+    if (searchFilters.keyword) criteria.keywords = splitList(searchFilters.keyword);
+    if (searchFilters.skills) criteria.technologies = splitList(searchFilters.skills);
+    if (searchFilters.location) criteria.locations = splitList(searchFilters.location);
+    if (searchFilters.workArrangement) criteria.workArrangements = [searchFilters.workArrangement];
+    if (searchFilters.employmentType) criteria.employmentTypes = [searchFilters.employmentType];
+    if (searchFilters.minimumExperience) criteria.minimumExperience = Number(searchFilters.minimumExperience);
+    if (searchFilters.maximumExperience) criteria.maximumExperience = Number(searchFilters.maximumExperience);
+    if (searchFilters.minimumSalary) criteria.minimumSalary = salaryAmount(searchFilters.minimumSalary, searchFilters.salaryCurrency);
+    if (searchFilters.maximumSalary) criteria.maximumSalary = salaryAmount(searchFilters.maximumSalary, searchFilters.salaryCurrency);
+    if (searchFilters.salaryCurrency) criteria.salaryCurrency = searchFilters.salaryCurrency;
+    if (searchFilters.publishedFrom) criteria.publishedSince = new Date(searchFilters.publishedFrom).toISOString();
     discover.mutate(criteria);
   };
 
@@ -171,7 +204,7 @@ export function JobsDashboard() {
           <h1 className="text-3xl font-bold tracking-tight">Job discovery</h1>
           <p className="mt-2 text-slate-600">Find opportunities from configured public job boards. Listings are never fabricated or scraped behind access controls.</p>
         </div>
-        <button className="button" disabled={discover.isPending} onClick={() => runFilteredSearch()}>
+        <button className="button" disabled={discover.isPending} onClick={() => runFilteredSearch(draft)}>
           {discover.isPending ? <LoaderCircle className="animate-spin" size={17}/> : <RefreshCw size={17}/>}
           Run discovery
         </button>
@@ -191,10 +224,10 @@ export function JobsDashboard() {
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.8fr)]">
         <div className="space-y-5">
           <form onSubmit={handleFilterSubmit} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold">Filter jobs</h2><ArrowDownUp size={17} className="text-slate-400"/></div>
+            <div className="mb-4 flex items-center justify-between"><div><h2 className="font-semibold">Search and filter jobs</h2><p className="mt-1 text-xs font-normal text-slate-500">Run discovery uses the values currently entered here. Leave search fields blank to use your saved profile; Apply filters only filters jobs already found.</p></div><ArrowDownUp size={17} className="text-slate-400"/></div>
             <div className="grid gap-3 md:grid-cols-2">
               <Input label="Keyword or job title" value={draft.keyword} onChange={(value) => setDraft({ ...draft, keyword: value })} placeholder="e.g. Backend Engineer"/>
-              <Input label="Location" value={draft.location} onChange={(value) => setDraft({ ...draft, location: value })} placeholder="City, state, or country"/>
+              <Input label="Location (comma-separated)" value={draft.location} onChange={(value) => setDraft({ ...draft, location: value })} placeholder="e.g. Chennai, Bengaluru"/>
               <Input label="Skills (comma-separated)" value={draft.skills} onChange={(value) => setDraft({ ...draft, skills: value })} placeholder="TypeScript, PostgreSQL"/>
               <label className="text-xs font-semibold text-slate-600">Status<select className="input mt-1" value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value as JobStatus })}>{['ACTIVE','SAVED','EXPIRED','IRRELEVANT'].map((value) => <option key={value} value={value}>{format(value)}</option>)}</select></label>
               <label className="text-xs font-semibold text-slate-600">Source<select className="input mt-1" value={draft.source} onChange={(event) => setDraft({ ...draft, source: event.target.value })}><option value="">All sources</option>{[...new Set((sourceQuery.data ?? []).map((source: any) => source.provider))].map((provider) => <option key={provider} value={provider}>{format(provider)}</option>)}</select></label>
@@ -203,8 +236,8 @@ export function JobsDashboard() {
               <Input label="Published since" type="date" value={draft.publishedFrom} onChange={(value) => setDraft({ ...draft, publishedFrom: value })}/>
               <Input label="Minimum experience (years)" type="number" value={draft.minimumExperience} onChange={(value) => setDraft({ ...draft, minimumExperience: value })}/>
               <Input label="Maximum experience (years)" type="number" value={draft.maximumExperience} onChange={(value) => setDraft({ ...draft, maximumExperience: value })}/>
-              <Input label="Minimum salary" type="number" value={draft.minimumSalary} onChange={(value) => setDraft({ ...draft, minimumSalary: value })}/>
-              <Input label="Maximum salary" type="number" value={draft.maximumSalary} onChange={(value) => setDraft({ ...draft, maximumSalary: value })}/>
+              <Input label="Minimum salary (LPA for INR)" type="number" value={draft.minimumSalary} onChange={(value) => setDraft({ ...draft, minimumSalary: value })}/>
+              <Input label="Maximum salary (LPA for INR)" type="number" value={draft.maximumSalary} onChange={(value) => setDraft({ ...draft, maximumSalary: value })}/>
               <Input label="Salary currency (e.g. INR)" value={draft.salaryCurrency} onChange={(value) => setDraft({ ...draft, salaryCurrency: value.toUpperCase() })} placeholder="INR"/>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
@@ -214,15 +247,15 @@ export function JobsDashboard() {
           </form>
 
           <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold">Opportunities <span className="ml-1 text-sm font-normal text-slate-500">{result?.pagination.total ?? ''}</span></h2>
+            <h2 className="text-lg font-semibold">Opportunities <span className="ml-1 text-sm font-normal text-slate-500">{result?.pagination?.total ?? ''}</span></h2>
             <button onClick={() => void refresh()} className="rounded-lg border bg-white p-2 text-slate-500 hover:text-blue-600" aria-label="Refresh jobs"><RefreshCw size={16}/></button>
           </div>
-          {jobsQuery.isLoading ? <LoadingState/> : jobs.length === 0 ? <EmptyState title="No jobs match these filters" description="Try widening your filters, or enable a public board provider before running discovery."/> : (
+          {jobsQuery.isLoading ? <LoadingState/> : jobs.length === 0 ? <EmptyState title="No jobs match these filters" description="Adjust the filters or clear them to see more listings. A completed run's checked and matched counts appear in Discovery history."/> : (
             <div className="space-y-3">
               {jobs.map((job) => <JobCard key={job.id} job={job} onOpen={() => setSelectedId(job.id)} onStatus={(status) => statusChange.mutate({ id: job.id, status })}/>)}
               <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
-                <span>Page {result?.pagination.page ?? 1} of {Math.max(result?.pagination.totalPages ?? 1, 1)}</span>
-                <div className="flex gap-2"><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page >= (result?.pagination.totalPages ?? 1)} onClick={() => setPage(page + 1)}>Next</button></div>
+                <span>Page {result?.pagination?.page ?? 1} of {Math.max(result?.pagination?.totalPages ?? 1, 1)}</span>
+                <div className="flex gap-2"><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page >= (result?.pagination?.totalPages ?? 1)} onClick={() => setPage(page + 1)}>Next</button></div>
               </div>
             </div>
           )}
@@ -239,7 +272,7 @@ export function JobsDashboard() {
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 font-semibold">Discovery history</h2>
-            {historyQuery.isLoading ? <LoadingState/> : !historyQuery.data?.data?.length ? <p className="text-sm text-slate-500">No discovery runs yet.</p> : <div className="space-y-3">{historyQuery.data.data.map((run: any) => <div key={run.id} className="border-b border-slate-100 pb-3 last:border-0"><div className="flex items-center justify-between text-sm"><b>{format(run.trigger)} search</b><span className={`rounded-full px-2 py-0.5 text-xs ${run.status === 'COMPLETED' ? 'bg-green-50 text-green-700' : run.status === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}>{format(run.status)}</span></div><p className="mt-1 text-xs text-slate-500">{new Date(run.createdAt).toLocaleString()}</p>{run.stats && <p className="mt-1 text-xs text-slate-500">{run.stats.newJobs ?? 0} new · {run.stats.updatedJobs ?? 0} refreshed</p>}</div>)}</div>}
+            {historyQuery.isLoading ? <LoadingState/> : historyRuns.length === 0 ? <p className="text-sm text-slate-500">No discovery runs yet.</p> : <div className="space-y-3">{historyRuns.map((run: any) => <div key={run.id} className="border-b border-slate-100 pb-3 last:border-0"><div className="flex items-center justify-between text-sm"><b>{format(run.trigger)} search</b><span className={`rounded-full px-2 py-0.5 text-xs ${run.status === 'COMPLETED' ? 'bg-green-50 text-green-700' : run.status === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}>{format(run.status)}</span></div><p className="mt-1 text-xs text-slate-500">{new Date(run.createdAt).toLocaleString()}</p>{run.status === 'COMPLETED' || run.status === 'PARTIAL' || run.status === 'FAILED' ? <p className="mt-1 text-xs text-slate-600">{discoverySummary(run)}</p> : run.stats && <p className="mt-1 text-xs text-slate-500">Checked {run.stats.fetchedListings ?? 0} listings so far · {run.stats.matchedListings ?? 0} matched</p>}{run.status === 'FAILED' && run.error && <p className="mt-1 text-xs text-red-700">{run.error}</p>}{run.stats?.providerErrors?.map((error: any, index: number) => <p key={`${run.id}-${index}`} className="mt-1 text-xs text-red-700">{error.source}: {error.message}</p>)}</div>)}</div>}
           </section>
         </aside>
       </div>

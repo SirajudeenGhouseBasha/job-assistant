@@ -22,7 +22,7 @@ describe('job listing API', () => {
 
   it('paginates and applies keyword, source, arrangement, location, and skill filters', async () => {
     const response = await request(createApp())
-      .get('/api/v1/jobs?page=3&pageSize=5&keyword=Engineer&location=Toronto&source=GREENHOUSE,LEVER&workArrangement=REMOTE&skills=TypeScript');
+      .get('/api/v1/jobs?page=3&pageSize=5&keyword=Engineer%2C+Full+Stack+Developer&location=Toronto%2C+Bengaluru&source=GREENHOUSE,LEVER&workArrangement=REMOTE&skills=TypeScript');
 
     expect(response.status).toBe(200);
     expect(response.body.pagination).toEqual({ page: 3, pageSize: 5, total: 11, totalPages: 3 });
@@ -31,12 +31,31 @@ describe('job listing API', () => {
     expect(where.status).toBe('ACTIVE');
     expect(where.AND).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceProvider: { in: ['GREENHOUSE', 'LEVER'] } }),
-      expect.objectContaining({ location: { contains: 'Toronto', mode: 'insensitive' } }),
-      expect.objectContaining({ workArrangement: { in: ['REMOTE'] } }),
+      expect.objectContaining({
+        OR: expect.arrayContaining([
+          expect.objectContaining({ location: { contains: 'Toronto', mode: 'insensitive' } }),
+          expect.objectContaining({ location: { contains: 'Bengaluru', mode: 'insensitive' } }),
+          expect.objectContaining({ location: { contains: 'Bangalore', mode: 'insensitive' } }),
+        ]),
+      }),
+      expect.objectContaining({
+        OR: expect.arrayContaining([
+          expect.objectContaining({ workArrangement: { in: ['REMOTE'] } }),
+          expect.objectContaining({ workArrangement: null }),
+        ]),
+      }),
+    ]));
+    const keywordFilter = where.AND.find((condition: any) => condition.OR?.some((part: any) => part.title?.contains === 'Engineer'));
+    expect(keywordFilter.OR).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: { contains: 'Engineer', mode: 'insensitive' } }),
+      expect.objectContaining({ title: { contains: 'Full Stack Developer', mode: 'insensitive' } }),
     ]));
     const skillFilter = where.AND.find((condition: any) => condition.OR?.some((part: any) => part.requiredSkills));
     expect(skillFilter).toEqual(expect.objectContaining({
-      OR: expect.arrayContaining([expect.objectContaining({ requiredSkills: { hasSome: ['TypeScript'] } })]),
+      OR: expect.arrayContaining([
+        expect.objectContaining({ requiredSkills: { hasSome: ['TypeScript'] } }),
+        expect.objectContaining({ description: { contains: 'TypeScript', mode: 'insensitive' } }),
+      ]),
     }));
   });
 

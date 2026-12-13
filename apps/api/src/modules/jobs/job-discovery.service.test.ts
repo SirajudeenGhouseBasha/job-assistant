@@ -17,7 +17,7 @@ vi.mock('../../lib/prisma.js', () => ({
 }));
 
 import { JobDiscoveryService } from './job-discovery.service.js';
-import type { JobSourceProvider } from './job.types.js';
+import type { JobSearchCriteria, JobSourceProvider } from './job.types.js';
 import { JobStorageService } from './job-storage.service.js';
 
 describe('JobDiscoveryService provider isolation', () => {
@@ -26,8 +26,16 @@ describe('JobDiscoveryService provider isolation', () => {
     mocks.profileFindFirst.mockReset().mockResolvedValue({
       professionalTitle: 'Engineer',
       totalExperienceYears: null,
-      skills: [],
-      jobPreference: null,
+      skills: [{ name: 'TypeScript' }],
+      jobPreference: {
+        preferredJobTitles: ['Backend Developer'],
+        preferredLocations: ['Chennai'],
+        workModes: ['REMOTE'],
+        employmentTypes: ['FULL_TIME'],
+        minimumSalaryLpa: 8,
+        maximumSalaryLpa: 12,
+        minimumExperience: 2,
+      },
     });
     mocks.sourceFindMany.mockReset().mockResolvedValue([
       { id: 'source-failed', provider: 'GREENHOUSE', name: 'failed-board', config: {} },
@@ -38,6 +46,7 @@ describe('JobDiscoveryService provider isolation', () => {
   });
 
   it('records a partial run and continues after one provider fails without verifying its listings', async () => {
+    const searchedCriteria: unknown[] = [];
     const failing: JobSourceProvider = {
       id: 'GREENHOUSE',
       searchJobs: async () => { throw new Error('board unavailable'); },
@@ -46,7 +55,7 @@ describe('JobDiscoveryService provider isolation', () => {
     };
     const healthy: JobSourceProvider = {
       id: 'LEVER',
-      searchJobs: async () => [],
+      searchJobs: async (_source, criteria) => { searchedCriteria.push(criteria); return []; },
       getJobDetails: async () => null,
       checkAvailability: async () => null,
     };
@@ -61,6 +70,17 @@ describe('JobDiscoveryService provider isolation', () => {
     const stats = await service.discover('run-1');
 
     expect(stats).toMatchObject({ providersAttempted: 2, providersSucceeded: 1, providersFailed: 1 });
+    expect(searchedCriteria[0]).toMatchObject({
+      jobTitles: ['Engineer', 'Backend Developer'],
+      technologies: ['TypeScript'],
+      locations: ['Chennai'],
+      workArrangements: ['REMOTE'],
+      employmentTypes: ['FULL_TIME'],
+      minimumExperience: 2,
+      minimumSalary: 800_000,
+      maximumSalary: 1_200_000,
+      salaryCurrency: 'INR',
+    });
     expect(stats.providerErrors).toEqual([{ provider: 'GREENHOUSE', source: 'failed-board', message: 'board unavailable' }]);
     expect(mocks.snapshots).toEqual(['source-healthy']);
     expect(mocks.sourceUpdate).toHaveBeenCalledWith(expect.objectContaining({
@@ -68,5 +88,37 @@ describe('JobDiscoveryService provider isolation', () => {
       data: expect.objectContaining({ supportStatus: 'TEMPORARILY_UNAVAILABLE' }),
     }));
     expect(mocks.runUpdate.mock.calls.at(-1)?.[0].data.status).toBe('PARTIAL');
+  });
+
+  it('uses explicit search terms instead of mixing them with saved-profile titles and skills', async () => {
+    const searchedCriteria: JobSearchCriteria[] = [];
+    const provider: JobSourceProvider = {
+      id: 'LEVER',
+      searchJobs: async (_source, criteria) => { searchedCriteria.push(criteria); return []; },
+      getJobDetails: async () => null,
+      checkAvailability: async () => null,
+    };
+    mocks.sourceFindMany.mockResolvedValue([
+      { id: 'source', provider: 'LEVER', name: 'board', config: {} },
+    ]);
+    const service = new JobDiscoveryService(
+      undefined,
+      new JobStorageService(),
+      { applySuccessfulSourceSnapshot: async () => ({ verified: 0, expired: 0 }) },
+      { syncConfiguredSources: async () => undefined },
+      () => provider,
+    );
+
+    await service.discover('manual-run', {
+      keywords: ['Backend Engineer'],
+      technologies: ['PostgreSQL'],
+    });
+
+    expect(searchedCriteria[0]).toMatchObject({
+      keywords: ['Backend Engineer'],
+      jobTitles: [],
+      technologies: ['PostgreSQL'],
+      locations: ['Chennai'],
+    });
   });
 });

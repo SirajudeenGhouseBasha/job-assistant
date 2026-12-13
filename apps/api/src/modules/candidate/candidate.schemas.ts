@@ -1,7 +1,18 @@
 import { z } from 'zod';
 
 const optionalText = z.string().trim().max(2_000).nullable().optional();
-const url = z.string().url().nullable().optional();
+const url = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return trimmed;
+    if (/^(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?(?:[/?#]|$)/i.test(trimmed)) return `https://${trimmed}`;
+    return trimmed;
+  },
+  z.string().url().nullable().optional(),
+);
 
 export const profileSchema = z
   .object({
@@ -36,7 +47,10 @@ export const workExperienceSchema = z
     designation: z.string().trim().min(1).max(160),
     location: z.string().trim().max(120).nullable().optional(),
     startDate: z.coerce.date(),
-    endDate: z.coerce.date().nullable().optional(),
+    endDate: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
+      z.coerce.date().nullable().optional(),
+    ),
     isCurrent: z.boolean().default(false),
     description: z.string().trim().max(10_000).nullable().optional(),
   })

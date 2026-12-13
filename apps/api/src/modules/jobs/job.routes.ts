@@ -11,24 +11,59 @@ import { historyQuerySchema, jobListQuerySchema, jobSearchCriteriaSchema, jobSta
 export const jobRouter = Router();
 const registry = new JobSourceRegistryService();
 
+function locationSearchTerms(locations: string[]) {
+  const terms = new Set<string>();
+  for (const location of locations) {
+    terms.add(location);
+    if (/\bbengaluru\b/i.test(location)) terms.add(location.replace(/\bbengaluru\b/gi, 'Bangalore'));
+    if (/\bbangalore\b/i.test(location)) terms.add(location.replace(/\bbangalore\b/gi, 'Bengaluru'));
+    if (/\bbombay\b/i.test(location)) terms.add(location.replace(/\bbombay\b/gi, 'Mumbai'));
+    if (/\bmumbai\b/i.test(location)) terms.add(location.replace(/\bmumbai\b/gi, 'Bombay'));
+  }
+  return [...terms];
+}
+
 jobRouter.get('/jobs', asyncHandler(async (request, response) => {
   const query = jobListQuerySchema.parse(request.query);
   const conditions: Prisma.JobWhereInput[] = [];
 
-  if (query.keyword) {
+  if (query.keyword?.length) {
     conditions.push({
       OR: [
-        { title: { contains: query.keyword, mode: 'insensitive' } },
-        { companyName: { contains: query.keyword, mode: 'insensitive' } },
-        { description: { contains: query.keyword, mode: 'insensitive' } },
+        ...query.keyword.flatMap((keyword) => [
+          { title: { contains: keyword, mode: 'insensitive' as const } },
+          { companyName: { contains: keyword, mode: 'insensitive' as const } },
+          { description: { contains: keyword, mode: 'insensitive' as const } },
+        ]),
       ],
     });
   }
-  if (query.location) conditions.push({ location: { contains: query.location, mode: 'insensitive' } });
+  if (query.location?.length) {
+    conditions.push({
+      OR: locationSearchTerms(query.location).map((location) => ({ location: { contains: location, mode: 'insensitive' as const } })),
+    });
+  }
   if (query.source?.length) conditions.push({ sourceProvider: { in: query.source } });
-  if (query.skills?.length) conditions.push({ OR: [{ requiredSkills: { hasSome: query.skills } }, { preferredSkills: { hasSome: query.skills } }] });
-  if (query.workArrangement?.length) conditions.push({ workArrangement: { in: query.workArrangement } });
-  if (query.employmentType?.length) conditions.push({ employmentType: { in: query.employmentType } });
+  if (query.skills?.length) {
+    conditions.push({
+      OR: [
+        { requiredSkills: { hasSome: query.skills } },
+        { preferredSkills: { hasSome: query.skills } },
+        ...query.skills.map((skill) => ({ title: { contains: skill, mode: 'insensitive' as const } })),
+        ...query.skills.map((skill) => ({ description: { contains: skill, mode: 'insensitive' as const } })),
+      ],
+    });
+  }
+  if (query.workArrangement?.length) {
+    conditions.push({
+      OR: [{ workArrangement: { in: query.workArrangement } }, { workArrangement: null }],
+    });
+  }
+  if (query.employmentType?.length) {
+    conditions.push({
+      OR: [{ employmentType: { in: query.employmentType } }, { employmentType: null }],
+    });
+  }
   if (query.minimumExperience != null) {
     conditions.push({ OR: [{ maximumExperience: null }, { maximumExperience: { gte: query.minimumExperience } }] });
   }
