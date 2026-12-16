@@ -57,6 +57,29 @@ export class JobSourceRegistryService {
       }
     }
 
+    const adzunaConfigured = Boolean(env.ADZUNA_APP_ID && env.ADZUNA_APP_KEY);
+    await prisma.jobSource.upsert({
+      where: { provider_name: { provider: 'ADZUNA', name: 'India' } },
+      create: {
+        provider: 'ADZUNA',
+        name: 'India',
+        config: { country: env.ADZUNA_COUNTRY },
+        enabled: adzunaConfigured,
+        supportStatus: adzunaConfigured ? ProviderSupportStatus.FULLY_SUPPORTED : ProviderSupportStatus.NOT_CONFIGURED,
+        statusMessage: adzunaConfigured
+          ? 'Official India job-search API is configured.'
+          : 'Set ADZUNA_APP_ID and ADZUNA_APP_KEY to enable authorized India job searches.',
+      },
+      update: {
+        config: { country: env.ADZUNA_COUNTRY },
+        enabled: adzunaConfigured,
+        supportStatus: adzunaConfigured ? ProviderSupportStatus.FULLY_SUPPORTED : ProviderSupportStatus.NOT_CONFIGURED,
+        statusMessage: adzunaConfigured
+          ? 'Official India job-search API is configured.'
+          : 'Set ADZUNA_APP_ID and ADZUNA_APP_KEY to enable authorized India job searches.',
+      },
+    });
+
     for (const source of unconfiguredProviders) {
       await prisma.jobSource.upsert({
         where: { provider_name: { provider: source.provider, name: 'Not configured' } },

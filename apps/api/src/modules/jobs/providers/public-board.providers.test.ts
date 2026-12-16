@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { JobProviderSource } from '../job.types.js';
-import { AshbyProvider, GreenhouseProvider, LeverProvider } from './public-board.providers.js';
+import { AdzunaProvider, AshbyProvider, GreenhouseProvider, LeverProvider } from './public-board.providers.js';
 
 const source = (provider: string, name: string, config: Record<string, unknown> = {}): JobProviderSource => ({
   id: `${provider}-source`,
@@ -121,6 +121,38 @@ describe('public job board providers', () => {
       salaryCurrency: 'USD',
       salaryPeriod: '1 YEAR',
     });
+  });
+
+  it('queries the authorized India API using role and location preferences', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({
+      results: [{
+        id: 'adzuna-id',
+        title: 'Full Stack Developer',
+        company: { display_name: 'Acme India' },
+        description: 'Build React and Node.js services.',
+        location: { display_name: 'Chennai, Tamil Nadu' },
+        redirect_url: 'https://www.adzuna.in/details/adzuna-id',
+        created: '2026-12-16T10:00:00Z',
+        salary_min: 800000,
+        salary_max: 1200000,
+      }],
+    })));
+
+    const provider = new AdzunaProvider({ appId: 'test-id', appKey: 'test-key', country: 'in' });
+    const jobs = await provider.searchJobs(source('ADZUNA', 'India', { country: 'in' }), {
+      jobTitles: ['Full Stack Developer'],
+      locations: ['Chennai'],
+    });
+
+    expect(jobs).toEqual([expect.objectContaining({
+      externalJobId: 'adzuna-id',
+      companyName: 'Acme India',
+      salaryCurrency: 'INR',
+      salaryPeriod: 'year',
+    })]);
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('/jobs/in/search/1?');
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('what=Full+Stack+Developer');
+    expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('where=Chennai');
   });
 
   it('retries temporary provider failures and surfaces exhausted errors', async () => {

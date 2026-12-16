@@ -71,6 +71,19 @@ enum DiscoveryRunStatus {
   FAILED
 }
 
+enum JobSearchMode {
+  AUTOMATED
+  EXTERNAL_LINK
+}
+
+enum JobSearchStatus {
+  GENERATED
+  EXECUTED
+  RETRIEVED
+  PROCESSED
+  FAILED
+}
+
 enum MatchCategory {
   EXCELLENT
   GOOD
@@ -117,6 +130,7 @@ model CandidateProfile {
   jobPreference        JobPreference?
   resumes              Resume[]
   jobMatchEvaluations  JobMatchEvaluation[]
+  jobSearches          JobSearch[]
 }
 
 model JobSource {
@@ -218,6 +232,33 @@ model DiscoveryRun {
 
   @@index([createdAt, status])
   @@index([trigger, createdAt])
+}
+
+model JobSearch {
+  id                 String          @id @default(cuid())
+  candidateProfileId String
+  sourceProvider     String
+  mode               JobSearchMode
+  status             JobSearchStatus @default(GENERATED)
+  criteriaHash       String
+  query              String
+  description        String
+  searchUrl          String?
+  criteria           Json
+  generatedAt        DateTime        @default(now())
+  lastExecutedAt     DateTime?
+  lastRetrievedAt    DateTime?
+  lastProcessedAt    DateTime?
+  retrievedCount     Int             @default(0)
+  processedCount     Int             @default(0)
+  lastError          String?         @db.Text
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([candidateProfileId, sourceProvider, criteriaHash])
+  @@index([candidateProfileId, generatedAt])
+  @@index([candidateProfileId, sourceProvider, status])
 }
 
 model Education {

@@ -64,6 +64,9 @@ const envSchema = z.object({
   GREENHOUSE_BOARD_TOKENS: z.string().default(''),
   LEVER_SITES: z.string().default(''),
   ASHBY_BOARDS: z.string().default(''),
+  ADZUNA_APP_ID: z.preprocess((value) => (value === '' ? undefined : value), z.string().trim().min(1).optional()),
+  ADZUNA_APP_KEY: z.preprocess((value) => (value === '' ? undefined : value), z.string().trim().min(1).optional()),
+  ADZUNA_COUNTRY: z.string().trim().length(2).default('in'),
   JOB_DISCOVERY_ENABLED: z
     .enum(['true', 'false'])
     .default('false')

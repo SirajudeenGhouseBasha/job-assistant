@@ -5,12 +5,14 @@ import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getJobQueueCounts, enqueueJobDiscovery, enqueueJobVerification } from './job-queue.service.js';
-import { candidateSeniorityExclusions } from './job-discovery.service.js';
+import { candidateSeniorityExclusions, deriveRoleKeywords, profileSkillSignals } from './job-discovery.service.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
+import { JobSearchService } from './job-search.service.js';
 import { historyQuerySchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema } from './job.schemas.js';
 
 export const jobRouter = Router();
 const registry = new JobSourceRegistryService();
+const searchService = new JobSearchService();
 
 function locationSearchTerms(locations: string[]) {
   const terms = new Set<string>();
@@ -102,7 +104,14 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
   if (query.verifiedSince) conditions.push({ lastVerifiedAt: { gte: new Date(query.verifiedSince) } });
 
   if (query.status === JobStatus.ACTIVE) {
-    const profile = await prisma.candidateProfile.findFirst({ select: { totalExperienceYears: true } });
+    const profile = await prisma.candidateProfile.findFirst({
+      select: {
+        professionalTitle: true,
+        totalExperienceYears: true,
+        skills: { select: { name: true } },
+        jobPreference: { select: { preferredJobTitles: true } },
+      },
+    });
     const years = profile?.totalExperienceYears == null ? null : Number(profile.totalExperienceYears);
     if (years != null) {
       const excludedTitles = candidateSeniorityExclusions(years);
@@ -111,6 +120,35 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
           AND: excludedTitles.map((title) => ({
             NOT: { title: { contains: title, mode: 'insensitive' as const } },
           })),
+        });
+      }
+    }
+
+    const hasExplicitSearch = Boolean(query.keyword?.length || query.skills?.length);
+    if (!hasExplicitSearch && profile) {
+      const roleKeywords = deriveRoleKeywords({
+        professionalTitle: profile.professionalTitle,
+        totalExperienceYears: years,
+        skills: profile.skills,
+        jobPreference: profile.jobPreference
+          ? { preferredJobTitles: profile.jobPreference.preferredJobTitles, preferredLocations: [], workModes: [], employmentTypes: [], minimumSalaryLpa: null, maximumSalaryLpa: null, minimumExperience: null }
+          : null,
+      });
+      if (roleKeywords.length) {
+        conditions.push({
+          OR: roleKeywords.map((keyword) => ({ title: { contains: keyword, mode: 'insensitive' as const } })),
+        });
+      }
+
+      const skillTerms = profileSkillSignals(profile.skills).slice(0, 20);
+      if (skillTerms.length) {
+        conditions.push({
+          OR: [
+            ...skillTerms.map((skill) => ({ title: { contains: skill, mode: 'insensitive' as const } })),
+            ...skillTerms.map((skill) => ({ description: { contains: skill, mode: 'insensitive' as const } })),
+            ...skillTerms.map((skill) => ({ requiredSkills: { has: skill } })),
+            ...skillTerms.map((skill) => ({ preferredSkills: { has: skill } })),
+          ],
         });
       }
     }
@@ -181,8 +219,27 @@ jobRouter.get('/jobs/discovery/history', asyncHandler(async (request, response) 
   });
 }));
 
+jobRouter.get('/jobs/discovery/:id', asyncHandler(async (request, response) => {
+  const id = parseJobId(request.params.id);
+  const run = await prisma.discoveryRun.findUnique({ where: { id } });
+  if (!run) throw new AppError(404, 'Discovery run not found.');
+  response.status(200).json({ data: run });
+}));
+
 jobRouter.get('/jobs/discovery/queue', asyncHandler(async (_request, response) => {
   response.status(200).json({ data: await getJobQueueCounts() });
+}));
+
+jobRouter.get('/jobs/searches', asyncHandler(async (_request, response) => {
+  response.status(200).json({ data: await searchService.list() });
+}));
+
+jobRouter.post('/jobs/searches/generate', asyncHandler(async (_request, response) => {
+  response.status(201).json({ data: await searchService.generate() });
+}));
+
+jobRouter.post('/jobs/searches/:id/open', asyncHandler(async (request, response) => {
+  response.status(200).json({ data: await searchService.markOpened(String(request.params.id)) });
 }));
 
 jobRouter.post('/jobs/discovery/run', asyncHandler(async (request, response) => {

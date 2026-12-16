@@ -48,6 +48,7 @@ type Filters = {
   publishedFrom: string;
 };
 type Page<T> = { data: T[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } };
+type JobSearch = { id: string; sourceProvider: string; mode: 'AUTOMATED' | 'EXTERNAL_LINK'; status: string; description: string; searchUrl: string | null; lastExecutedAt: string | null };
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -125,10 +126,18 @@ export function JobsDashboard() {
   });
   const statsQuery = useQuery({ queryKey: ['job-stats'], queryFn: () => api<any>('/jobs/stats'), refetchInterval: 15_000 });
   const sourceQuery = useQuery({ queryKey: ['job-sources'], queryFn: () => api<any[]>('/jobs/sources'), refetchInterval: 60_000 });
+  const searchQuery = useQuery({ queryKey: ['job-searches'], queryFn: () => api<JobSearch[]>('/jobs/searches'), refetchInterval: 60_000 });
   const historyQuery = useQuery({
     queryKey: ['job-history'],
     queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'),
     refetchInterval: activeRunId ? 2_000 : 15_000,
+    refetchIntervalInBackground: Boolean(activeRunId),
+  });
+  const runQuery = useQuery({
+    queryKey: ['job-discovery-run', activeRunId],
+    queryFn: () => api<any>(`/jobs/discovery/${activeRunId}`),
+    enabled: Boolean(activeRunId),
+    refetchInterval: activeRunId ? 1_500 : false,
     refetchIntervalInBackground: Boolean(activeRunId),
   });
   const detailQuery = useQuery({
@@ -141,12 +150,13 @@ export function JobsDashboard() {
     client.invalidateQueries({ queryKey: ['job-stats'] }),
     client.invalidateQueries({ queryKey: ['job-history'] }),
     client.invalidateQueries({ queryKey: ['job-sources'] }),
+    client.invalidateQueries({ queryKey: ['job-searches'] }),
   ]);
   const discover = useMutation({
     mutationFn: (criteria: Record<string, unknown>) => api<{ runId: string; duplicate: boolean }>('/jobs/discovery/run', {
-      method: 'POST',
-      body: JSON.stringify(criteria),
-    }),
+        method: 'POST',
+        body: JSON.stringify(criteria),
+      }),
     onSuccess: async (result) => {
       setActiveRunId(result.runId);
       setNotice(result.duplicate ? 'An identical discovery is already queued or running.' : 'Discovery queued. Follow its status below.');
@@ -161,6 +171,10 @@ export function JobsDashboard() {
       await refresh();
     },
   });
+  const openSearch = useMutation({
+    mutationFn: (id: string) => api<JobSearch>(`/jobs/searches/${id}/open`, { method: 'POST' }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['job-searches'] }),
+  });
 
   const handleFilterSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -169,7 +183,7 @@ export function JobsDashboard() {
     setVerifiedSince(null);
   };
   const historyRuns = historyQuery.data?.data ?? [];
-  const trackedRun = historyRuns.find((run: any) => run.id === activeRunId);
+  const trackedRun = runQuery.data ?? historyRuns.find((run: any) => run.id === activeRunId);
   useEffect(() => {
     if (!activeRunId || !trackedRun || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(trackedRun.status)) return;
     setNotice(discoverySummary(trackedRun));
@@ -201,7 +215,12 @@ export function JobsDashboard() {
   const stats = statsQuery.data;
   const result = jobsQuery.data;
   const jobs = result?.data ?? [];
-  const loadError = jobsQuery.error ?? statsQuery.error ?? sourceQuery.error ?? historyQuery.error;
+  const sortSearches = (searches: JobSearch[]) => [...searches].sort((left, right) =>
+    left.description.split('+').length - right.description.split('+').length || left.description.localeCompare(right.description),
+  );
+  const linkedInSearches = sortSearches((searchQuery.data ?? []).filter((search) => search.sourceProvider === 'LINKEDIN')).slice(0, 8);
+  const otherExternalSearches = sortSearches((searchQuery.data ?? []).filter((search) => search.mode === 'EXTERNAL_LINK' && search.sourceProvider !== 'LINKEDIN')).slice(0, 6);
+  const loadError = jobsQuery.error ?? statsQuery.error ?? sourceQuery.error ?? historyQuery.error ?? searchQuery.error ?? runQuery.error;
 
   return (
     <section className="space-y-7">
@@ -211,13 +230,14 @@ export function JobsDashboard() {
           <h1 className="text-3xl font-bold tracking-tight">Job discovery</h1>
           <p className="mt-2 text-slate-600">Find opportunities from configured public job boards. Listings are never fabricated or scraped behind access controls.</p>
         </div>
-        <button className="button" disabled={discover.isPending} onClick={() => runFilteredSearch(draft)}>
-          {discover.isPending ? <LoaderCircle className="animate-spin" size={17}/> : <RefreshCw size={17}/>}
-          Run discovery
+        <button className="button" disabled={discover.isPending || Boolean(activeRunId)} onClick={() => runFilteredSearch(draft)}>
+          {discover.isPending || activeRunId ? <LoaderCircle className="animate-spin" size={17}/> : <RefreshCw size={17}/>}
+          {activeRunId ? 'Discovery processing' : 'Run discovery'}
         </button>
       </div>
 
       {notice && <div role="status" className="flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss"><X size={16}/></button></div>}
+      {activeRunId && <DiscoveryProgress run={trackedRun} />}
       {loadError && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{(loadError as Error).message}</div>}
       {(discover.error || statusChange.error) && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{(discover.error ?? statusChange.error as Error).message}</div>}
 
@@ -226,6 +246,7 @@ export function JobsDashboard() {
         <Metric label="New today" value={stats?.newToday ?? '—'} icon={<Sparkles size={18}/>} />
         <Metric label="Active vacancies" value={stats?.active ?? '—'} icon={<Search size={18}/>} />
         <Metric label="Saved jobs" value={stats?.saved ?? '—'} icon={<Filter size={18}/>} />
+        <Metric label="Profile searches" value={searchQuery.data?.length ?? '—'} icon={<ExternalLink size={18}/>} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.8fr)]">
@@ -270,6 +291,11 @@ export function JobsDashboard() {
 
         <aside className="space-y-5">
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-1 font-semibold">LinkedIn searches for you</h2>
+            <p className="mb-4 text-xs text-slate-500">Generated from your saved roles, skills, active-resume skill section, locations and work preferences. Opening a link searches LinkedIn directly; LinkedIn listings are not imported without an authorized integration.</p>
+            {searchQuery.isLoading ? <LoadingState/> : linkedInSearches.length === 0 ? <p className="text-sm text-slate-500">Run discovery to generate LinkedIn searches.</p> : <div className="space-y-3">{linkedInSearches.map((search) => <div key={search.id} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0"><div className="flex items-start justify-between gap-2"><div><b className="text-sm">LinkedIn</b><p className="mt-0.5 text-xs text-slate-600">{search.description}</p></div>{search.searchUrl && <a className="shrink-0 rounded border px-2 py-1 text-xs font-semibold text-blue-700" href={search.searchUrl} target="_blank" rel="noreferrer" onClick={() => openSearch.mutate(search.id)}>Open <ExternalLink size={12} className="inline"/></a>}</div><p className="mt-1 text-[11px] text-slate-500">{format(search.status)}{search.lastExecutedAt ? ` · opened ${new Date(search.lastExecutedAt).toLocaleDateString()}` : ''}</p></div>)}</div>}
+          </section>
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 font-semibold">Job sources</h2>
             {sourceQuery.isLoading ? <LoadingState/> : <div className="space-y-3">{(sourceQuery.data ?? []).map((source: any) => <SourceRow key={source.id} source={source}/>)}</div>}
           </section>
@@ -295,6 +321,27 @@ function Input({ label, value, onChange, placeholder, type = 'text' }: { label: 
 
 function Metric({ label, value, icon }: { label: string; value: string | number; icon: React.ReactNode }) {
   return <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"><div className="flex items-center justify-between text-slate-500"><span className="text-sm">{label}</span>{icon}</div><p className="mt-3 text-2xl font-bold">{value}</p></div>;
+}
+
+function DiscoveryProgress({ run }: { run: any }) {
+  const stats = run?.stats ?? {};
+  const state = run?.status ?? 'QUEUED';
+  const isQueued = state === 'QUEUED';
+  const hasProgress = typeof stats.providersAttempted === 'number';
+  return <section role="status" className="rounded-xl border border-blue-200 bg-blue-50 p-5 text-blue-950">
+    <div className="flex items-center gap-2"><LoaderCircle size={18} className="animate-spin text-blue-700"/><div><h2 className="font-semibold">{isQueued ? 'Discovery queued' : 'Discovery processing'}</h2><p className="mt-0.5 text-sm text-blue-800">{isQueued ? 'Waiting for the discovery worker to begin.' : 'Fetching, filtering, storing and reconciling each enabled source. This run remains in progress until those steps finish.'}</p></div></div>
+    {!isQueued && !hasProgress && <p className="mt-4 text-sm text-blue-800">Preparing the profile-derived source plan…</p>}
+    {!isQueued && hasProgress && <div className="mt-4 grid gap-3 sm:grid-cols-4">
+      <ProgressNumber label="Sources" value={`${stats.providersSucceeded ?? 0}/${stats.providersAttempted ?? 0}`} />
+      <ProgressNumber label="Listings fetched" value={stats.fetchedListings ?? 0} />
+      <ProgressNumber label="Profile matches" value={stats.matchedListings ?? 0} />
+      <ProgressNumber label="New / refreshed" value={`${stats.newJobs ?? 0} / ${stats.updatedJobs ?? 0}`} />
+    </div>}
+  </section>;
+}
+
+function ProgressNumber({ label, value }: { label: string; value: string | number }) {
+  return <div className="rounded-lg bg-white/80 p-3"><p className="text-xs text-blue-800">{label}</p><p className="mt-1 text-lg font-bold">{value}</p></div>;
 }
 
 function JobCard({ job, onOpen, onStatus }: { job: Job; onOpen: () => void; onStatus: (status: JobStatus) => void }) {

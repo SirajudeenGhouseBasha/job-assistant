@@ -14,6 +14,8 @@ export type JobSearchCriteria = {
   employmentTypes?: EmploymentType[];
   sourceProviders?: string[];
   publishedSince?: string;
+  /** Internal, bounded provider searches derived from the saved profile. */
+  providerQueries?: Array<{ jobTitle: string; skills: string[]; location: string }>;
 };
 
 export type JobProviderSource = {

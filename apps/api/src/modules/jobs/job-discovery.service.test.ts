@@ -65,14 +65,15 @@ describe('JobDiscoveryService provider isolation', () => {
       { applySuccessfulSourceSnapshot: async (source) => { mocks.snapshots.push(source.id); return { verified: 0, expired: 0 }; } },
       { syncConfiguredSources: async () => undefined },
       (providerId) => providerId === 'GREENHOUSE' ? failing : providerId === 'LEVER' ? healthy : undefined,
+      { generate: async () => ({ generated: 0, profileId: 'profile' }), markAutomaticRun: async () => undefined },
     );
 
     const stats = await service.discover('run-1');
 
     expect(stats).toMatchObject({ providersAttempted: 2, providersSucceeded: 1, providersFailed: 1 });
     expect(searchedCriteria[0]).toMatchObject({
-      jobTitles: ['Engineer', 'Backend Developer'],
-      technologies: ['TypeScript'],
+      jobTitles: ['Backend Developer'],
+      technologies: [],
       locations: ['Chennai'],
       workArrangements: ['REMOTE'],
       employmentTypes: ['FULL_TIME'],
@@ -107,6 +108,7 @@ describe('JobDiscoveryService provider isolation', () => {
       { applySuccessfulSourceSnapshot: async () => ({ verified: 0, expired: 0 }) },
       { syncConfiguredSources: async () => undefined },
       () => provider,
+      { generate: async () => ({ generated: 0, profileId: 'profile' }), markAutomaticRun: async () => undefined },
     );
 
     await service.discover('manual-run', {

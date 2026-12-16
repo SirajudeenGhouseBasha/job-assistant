@@ -1,3 +1,4 @@
+import { env } from '../../../config/env.js';
 import { logger } from '../../../lib/logger.js';
 import type { JobProviderSource, JobSearchCriteria, JobSourceProvider, RawJob } from '../job.types.js';
 
@@ -204,10 +205,106 @@ export class AshbyProvider extends PublicBoardProvider {
   }
 }
 
+/**
+ * Adzuna is an authorized job-search API. Credentials stay in environment
+ * variables and are deliberately never stored in JobSource.config, because
+ * that configuration is returned by the sources endpoint.
+ */
+export class AdzunaProvider implements JobSourceProvider {
+  readonly id = 'ADZUNA';
+
+  constructor(
+    private readonly credentials: { appId?: string; appKey?: string; country: string } = {
+      appId: env.ADZUNA_APP_ID,
+      appKey: env.ADZUNA_APP_KEY,
+      country: env.ADZUNA_COUNTRY,
+    },
+  ) {}
+
+  async searchJobs(source: JobProviderSource, criteria: JobSearchCriteria): Promise<RawJob[]> {
+    if (!this.credentials.appId || !this.credentials.appKey) {
+      throw new Error('ADZUNA_APP_ID and ADZUNA_APP_KEY must be configured.');
+    }
+
+    const country = sourceText(source, 'country', this.credentials.country).toLocaleLowerCase();
+    const titles = [...new Set([
+      ...(criteria.jobTitles ?? []),
+      ...(criteria.keywords ?? []),
+      ...(criteria.technologies ?? []),
+    ].map((value) => value.trim()).filter(Boolean))].slice(0, 5);
+    const locations = [...new Set([
+      ...(criteria.locations ?? []),
+      ...(criteria.workArrangements?.includes('REMOTE') ? ['Remote'] : []),
+    ].map((value) => value.trim()).filter(Boolean))].slice(0, 8);
+    const fallbackSearches = (titles.length ? titles : ['software developer']).flatMap((title) =>
+      (locations.length ? locations : [undefined]).map((location) => ({ title, location })),
+    );
+    const searches = criteria.providerQueries?.length
+      ? criteria.providerQueries.map((query) => ({ title: [query.jobTitle, ...query.skills].join(' '), location: query.location }))
+      : fallbackSearches;
+    const results = new Map<string, RawJob>();
+
+    for (const { title, location } of searches.slice(0, 24)) {
+      const params = new URLSearchParams({
+        app_id: this.credentials.appId,
+        app_key: this.credentials.appKey,
+        what: title,
+        results_per_page: '50',
+        max_days_old: '45',
+        sort_by: 'date',
+        'content-type': 'application/json',
+      });
+      if (location) params.set('where', location);
+      const payload = await fetchJson(
+        `https://api.adzuna.com/v1/api/jobs/${encodeURIComponent(country)}/search/1?${params.toString()}`,
+        this.id,
+        source.name,
+      );
+      const jobs = array(record(payload).results);
+      for (const value of jobs) {
+        const job = record(value);
+        const company = record(job.company);
+        const jobLocation = record(job.location);
+        const id = text(job.id);
+        const normalized: RawJob = {
+          externalJobId: id,
+          title: text(job.title),
+          companyName: text(company.display_name) ?? 'Unknown company',
+          description: text(job.description),
+          rawDescription: text(job.description),
+          location: text(jobLocation.display_name),
+          employmentType: text(job.contract_time) ?? text(job.contract_type),
+          originalUrl: text(job.redirect_url),
+          applicationUrl: text(job.redirect_url),
+          publishedAt: text(job.created),
+          minimumSalary: number(job.salary_min),
+          maximumSalary: number(job.salary_max),
+          salaryCurrency: country === 'in' ? 'INR' : null,
+          salaryPeriod: 'year',
+        };
+        if (id) results.set(id, normalized);
+      }
+    }
+    logger.info({ provider: this.id, source: source.name, count: results.size, searches: searches.length }, 'Authorized job API search completed');
+    return [...results.values()];
+  }
+
+  async getJobDetails(_source: JobProviderSource, _externalJobId: string): Promise<RawJob | null> {
+    // Adzuna does not expose a per-ad retrieval endpoint. Discovery snapshots
+    // remain authoritative; manual one-off verification is therefore unknown.
+    return null;
+  }
+
+  async checkAvailability(_source: JobProviderSource, _externalJobId: string): Promise<boolean | null> {
+    return null;
+  }
+}
+
 export const publicBoardProviders: JobSourceProvider[] = [
   new GreenhouseProvider(),
   new LeverProvider(),
   new AshbyProvider(),
+  new AdzunaProvider(),
 ];
 
 export function providerFromId(providerId: string): JobSourceProvider | undefined {

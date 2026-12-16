@@ -1,0 +1,126 @@
+import { JobSearchMode, JobSearchStatus, Prisma } from '@prisma/client';
+
+import { AppError } from '../../lib/app-error.js';
+import { prisma } from '../../lib/prisma.js';
+import { resumeSkillSignals } from './resume-skill-signals.js';
+import { generateProfileSearches, type ProfileSearchInput } from './profile-search-query.service.js';
+
+function asNumber(value: unknown) {
+  return value == null ? null : Number(value);
+}
+
+export class JobSearchService {
+  async generate() {
+    const profile = await prisma.candidateProfile.findFirst({
+      select: {
+        id: true,
+        professionalTitle: true,
+        currentDesignation: true,
+        currentLocation: true,
+        totalExperienceYears: true,
+        expectedCtcLpa: true,
+        skills: { select: { name: true } },
+        resumes: { where: { isActive: true }, select: { extraction: { select: { status: true, structuredData: true } } } },
+        jobPreference: {
+          select: {
+            preferredJobTitles: true,
+            preferredLocations: true,
+            workModes: true,
+            employmentTypes: true,
+            minimumSalaryLpa: true,
+            maximumSalaryLpa: true,
+            minimumExperience: true,
+          },
+        },
+      },
+    });
+    if (!profile) throw new AppError(409, 'Create a candidate profile before generating searches.');
+    const input: ProfileSearchInput = {
+      professionalTitle: profile.professionalTitle,
+      currentDesignation: profile.currentDesignation,
+      currentLocation: profile.currentLocation,
+      totalExperienceYears: asNumber(profile.totalExperienceYears),
+      expectedCtcLpa: asNumber(profile.expectedCtcLpa),
+      skills: profile.skills.map((skill) => skill.name),
+      resumeSkills: resumeSkillSignals(profile.resumes),
+      preference: profile.jobPreference ? {
+        ...profile.jobPreference,
+        workModes: profile.jobPreference.workModes,
+        employmentTypes: profile.jobPreference.employmentTypes,
+        minimumSalaryLpa: asNumber(profile.jobPreference.minimumSalaryLpa),
+        maximumSalaryLpa: asNumber(profile.jobPreference.maximumSalaryLpa),
+        minimumExperience: asNumber(profile.jobPreference.minimumExperience),
+      } : null,
+    };
+    const searches = generateProfileSearches(input);
+    const now = new Date();
+    await prisma.$transaction(searches.map((search) => prisma.jobSearch.upsert({
+      where: {
+        candidateProfileId_sourceProvider_criteriaHash: {
+          candidateProfileId: profile.id,
+          sourceProvider: search.sourceProvider,
+          criteriaHash: search.criteriaHash,
+        },
+      },
+      create: {
+        candidateProfileId: profile.id,
+        sourceProvider: search.sourceProvider,
+        mode: search.mode as JobSearchMode,
+        query: search.query,
+        description: search.description,
+        searchUrl: search.searchUrl,
+        criteria: search.criteria as Prisma.InputJsonValue,
+        criteriaHash: search.criteriaHash,
+        generatedAt: now,
+      },
+      update: {
+        mode: search.mode as JobSearchMode,
+        query: search.query,
+        description: search.description,
+        searchUrl: search.searchUrl,
+        criteria: search.criteria as Prisma.InputJsonValue,
+        generatedAt: now,
+      },
+    })));
+    return { generated: searches.length, profileId: profile.id };
+  }
+
+  async list() {
+    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
+    if (!profile) return [];
+    return prisma.jobSearch.findMany({
+      where: { candidateProfileId: profile.id },
+      orderBy: [{ generatedAt: 'desc' }, { sourceProvider: 'asc' }],
+      take: 200,
+    });
+  }
+
+  async markOpened(id: string) {
+    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
+    const search = await prisma.jobSearch.findFirst({ where: { id, candidateProfileId: profile?.id } });
+    if (!search) throw new AppError(404, 'Search not found.');
+    if (search.mode !== JobSearchMode.EXTERNAL_LINK) throw new AppError(409, 'Only external searches can be opened this way.');
+    return prisma.jobSearch.update({
+      where: { id },
+      data: { status: JobSearchStatus.EXECUTED, lastExecutedAt: new Date(), lastError: null },
+    });
+  }
+
+  async markAutomaticRun(retrievedCount: number, processedCount: number) {
+    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
+    if (!profile) return;
+    const now = new Date();
+    await prisma.jobSearch.updateMany({
+      where: { candidateProfileId: profile.id, sourceProvider: 'ADZUNA', generatedAt: { gte: new Date(now.getTime() - 5 * 60_000) } },
+      data: {
+        status: JobSearchStatus.PROCESSED,
+        lastExecutedAt: now,
+        lastRetrievedAt: now,
+        lastProcessedAt: now,
+        retrievedCount,
+        processedCount,
+        lastError: null,
+      },
+    });
+  }
+}

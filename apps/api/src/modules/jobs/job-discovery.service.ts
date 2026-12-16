@@ -5,15 +5,21 @@ import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { JobNormalizer } from './job-normalizer.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
+import { JobSearchService } from './job-search.service.js';
 import { JobStorageService } from './job-storage.service.js';
 import { JobVerificationService } from './job-verification.service.js';
+import { generateProfileSearches, type ProfileSearchInput } from './profile-search-query.service.js';
 import type { JobProviderSource, JobSearchCriteria, JobSourceProvider, RawJob } from './job.types.js';
 import { providerFromId } from './providers/public-board.providers.js';
 
 type CandidateSearchData = {
   professionalTitle: string | null;
+  currentDesignation?: string | null;
+  currentLocation?: string | null;
+  expectedCtcLpa?: number | null;
   totalExperienceYears: number | null;
   skills: { name: string }[];
+  resumes?: { extraction: { status: string; structuredData: unknown } | null }[];
   jobPreference: {
     preferredJobTitles: string[];
     preferredLocations: string[];
@@ -58,6 +64,46 @@ function statsJson(stats: DiscoveryStats): Prisma.InputJsonObject {
 function includesAny(text: string, values: string[]) {
   const searchable = text.toLocaleLowerCase();
   return values.some((value) => value.trim() && searchable.includes(value.trim().toLocaleLowerCase()));
+}
+
+const GENERIC_SKILL_TERMS = new Set(['git', 'github', 'communication', 'teamwork', 'agile', 'scrum', 'jira', 'problem solving', 'leadership']);
+
+export function profileSkillSignals(skills: { name: string }[]) {
+  return uniqueStrings(
+    skills
+      .map((skill) => skill.name)
+      .filter((name) => {
+        const normalized = name.trim().toLocaleLowerCase();
+        return normalized.length >= 2 && !GENERIC_SKILL_TERMS.has(normalized);
+      }),
+  );
+}
+
+/** Extract only the reviewed skill section, never contact details or raw resume text. */
+export function resumeSkillSignals(resumes: CandidateSearchData['resumes'] = []) {
+  const skills: string[] = [];
+  for (const resume of resumes) {
+    if (resume.extraction?.status !== 'COMPLETED') continue;
+    const data = resume.extraction.structuredData;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || !('skills' in data)) continue;
+    const value = (data as Record<string, unknown>).skills;
+    if (typeof value !== 'string') continue;
+    for (const line of value.split(/\r?\n/)) {
+      const terms = line.includes(':') ? line.slice(line.indexOf(':') + 1) : line;
+      skills.push(
+        ...terms
+          .split(',')
+          .map((term) => term.replace(/^[\s•*-]+/, '').trim())
+          .filter((term) => term.length >= 2 && term.length <= 100),
+      );
+    }
+  }
+  return uniqueStrings(skills);
+}
+
+export function matchesProfileSkillSignal(searchableText: string, skills: string[]) {
+  if (skills.length === 0) return true;
+  return includesAny(searchableText, skills);
 }
 
 function normalizeLocation(value: string) {
@@ -114,21 +160,106 @@ export function matchesSearchCriteria(job: {
   return true;
 }
 
+function uniqueStrings(values: Array<string | null | undefined>) {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export function deriveRoleKeywords(profile: CandidateSearchData) {
+  const preferenceTitles = (profile.jobPreference?.preferredJobTitles ?? []).filter(
+    (title): title is string => typeof title === 'string' && title.trim().length > 0,
+  );
+  if (preferenceTitles.length > 0) return uniqueStrings(preferenceTitles);
+
+  const baseTitle = profile.professionalTitle?.trim() || profile.currentDesignation?.trim() || '';
+  const normalized = baseTitle.toLocaleLowerCase();
+  const keywords = [baseTitle, profile.currentDesignation?.trim() ?? ''];
+
+  const add = (...values: string[]) => {
+    for (const value of values) keywords.push(value);
+  };
+
+  const isWeb = /\b(full[\s-]?stack|web|frontend|front[\s-]?end|backend|back[\s-]?end|mern|mean|react|node|javascript|typescript)\b/.test(normalized);
+  const isFrontend = /\b(frontend|front[\s-]?end|react|ui developer|ui engineer)\b/.test(normalized);
+  const isBackend = /\b(backend|back[\s-]?end|node|api|server)\b/.test(normalized);
+  const isFullStack = /\b(full[\s-]?stack|mern|mean)\b/.test(normalized);
+  const isMobile = /\b(mobile|android|ios|react native|flutter)\b/.test(normalized);
+  const isData = /\b(data scientist|data analyst|machine learning|ml engineer|ai engineer)\b/.test(normalized);
+  const isDevOps = /\b(devops|sre|platform engineer|infrastructure|cloud engineer)\b/.test(normalized);
+  const isQa = /\b(qa|quality assurance|test engineer|sdet)\b/.test(normalized);
+
+  if (isFullStack || (isFrontend && isBackend) || (isWeb && !isData && !isDevOps && !isQa && !isMobile)) {
+    add('Full Stack', 'Full-Stack', 'Software Engineer', 'Software Developer', 'Web Developer', 'Frontend', 'Front End', 'Backend', 'Back End');
+  }
+  if (isFrontend) add('Frontend', 'Front End', 'Front-End', 'UI Engineer', 'React Developer', 'Web Developer');
+  if (isBackend) add('Backend', 'Back End', 'Back-End', 'API Engineer', 'Node Developer', 'Software Engineer');
+  if (isMobile) add('Mobile Developer', 'Android Developer', 'iOS Developer', 'React Native', 'Flutter');
+  if (isData) add('Data Scientist', 'Data Analyst', 'Machine Learning', 'ML Engineer', 'AI Engineer');
+  if (isDevOps) add('DevOps', 'SRE', 'Platform Engineer', 'Infrastructure Engineer', 'Cloud Engineer');
+  if (isQa) add('QA Engineer', 'Quality Engineer', 'Test Engineer', 'SDET', 'Automation Engineer');
+
+  // Generic software/web fallback: keep it role-specific, not company-wide.
+  if (!isData && !isDevOps && !isQa && !isMobile && /\b(developer|engineer|programmer)\b/.test(normalized)) {
+    add('Software Engineer', 'Software Developer');
+  }
+
+  return uniqueStrings(keywords);
+}
+
 function candidateCriteria(profile: CandidateSearchData): JobSearchCriteria {
   const preference = profile.jobPreference;
-  const minSalary = preference?.minimumSalaryLpa == null ? undefined : preference.minimumSalaryLpa * 100_000;
+  const minimumLpa = preference?.minimumSalaryLpa ?? profile.expectedCtcLpa ?? null;
+  const minSalary = minimumLpa == null ? undefined : minimumLpa * 100_000;
   const maxSalary = preference?.maximumSalaryLpa == null ? undefined : preference.maximumSalaryLpa * 100_000;
   const hasSalary = minSalary != null || maxSalary != null;
+  const jobTitles = deriveRoleKeywords(profile);
+  const skills = uniqueStrings([
+    ...profile.skills.map((skill) => skill.name),
+    ...resumeSkillSignals(profile.resumes),
+  ]);
+  const searchInput: ProfileSearchInput = {
+    professionalTitle: profile.professionalTitle,
+    currentDesignation: profile.currentDesignation ?? null,
+    currentLocation: profile.currentLocation ?? null,
+    totalExperienceYears: profile.totalExperienceYears,
+    expectedCtcLpa: profile.expectedCtcLpa ?? null,
+    skills: profile.skills.map((skill) => skill.name),
+    resumeSkills: resumeSkillSignals(profile.resumes),
+    preference: profile.jobPreference,
+  };
+  const providerQueries = generateProfileSearches(searchInput)
+    .filter((search) => search.sourceProvider === 'ADZUNA')
+    .map((search) => ({
+      jobTitle: String((search.criteria.jobTitles as string[] | undefined)?.[0] ?? search.query),
+      skills: Array.isArray(search.criteria.technologies) ? search.criteria.technologies as string[] : [],
+      location: String((search.criteria.locations as string[] | undefined)?.[0] ?? 'India'),
+    }));
   return {
-    jobTitles: [profile.professionalTitle, ...(preference?.preferredJobTitles ?? [])].filter((title): title is string => Boolean(title)),
-    technologies: profile.skills.map((skill) => skill.name),
-    locations: preference?.preferredLocations ?? [],
+    jobTitles,
+    // Skills are used as a soft relevance signal only when no title signal exists; title+skill AND matching
+    // is too strict for board feeds where descriptions vary.
+    technologies: jobTitles.length > 0 ? [] : skills,
+    locations: preference?.preferredLocations.length
+      ? preference.preferredLocations
+      : profile.currentLocation
+        ? [profile.currentLocation]
+        : [],
     workArrangements: preference?.workModes,
     employmentTypes: preference?.employmentTypes,
     minimumExperience: preference?.minimumExperience ?? undefined,
     minimumSalary: minSalary,
     maximumSalary: maxSalary,
     ...(hasSalary ? { salaryCurrency: 'INR' } : {}),
+    providerQueries,
   };
 }
 
@@ -192,6 +323,7 @@ export class JobDiscoveryService {
     private readonly verification: Pick<JobVerificationService, 'applySuccessfulSourceSnapshot'> = new JobVerificationService(),
     private readonly registry: Pick<JobSourceRegistryService, 'syncConfiguredSources'> = new JobSourceRegistryService(),
     private readonly providerResolver: (providerId: string) => JobSourceProvider | undefined = providerFromId,
+    private readonly searches: Pick<JobSearchService, 'generate' | 'markAutomaticRun'> = new JobSearchService(),
   ) {}
 
   async discover(runId: string, overrides: JobSearchCriteria = {}) {
@@ -212,13 +344,28 @@ export class JobDiscoveryService {
       data: { status: DiscoveryRunStatus.RUNNING, startedAt: new Date() },
     });
 
+    const persistProgress = async () => {
+      await prisma.discoveryRun.update({
+        where: { id: runId },
+        data: { status: DiscoveryRunStatus.RUNNING, stats: statsJson(stats) },
+      });
+    };
+
     try {
+      await this.searches.generate();
       await this.registry.syncConfiguredSources();
       const profile = await prisma.candidateProfile.findFirst({
         select: {
           professionalTitle: true,
+          currentDesignation: true,
+          currentLocation: true,
+          expectedCtcLpa: true,
           totalExperienceYears: true,
           skills: { select: { name: true } },
+          resumes: {
+            where: { isActive: true },
+            select: { extraction: { select: { status: true, structuredData: true } } },
+          },
           jobPreference: {
             select: {
               preferredJobTitles: true,
@@ -237,6 +384,7 @@ export class JobDiscoveryService {
       const defaults = candidateCriteria({
         ...profile,
         totalExperienceYears: profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears),
+        expectedCtcLpa: profile.expectedCtcLpa == null ? null : Number(profile.expectedCtcLpa),
         jobPreference: profile.jobPreference
           ? {
               ...profile.jobPreference,
@@ -258,7 +406,13 @@ export class JobDiscoveryService {
             }
           : {}),
       };
-      if (![...(criteria.keywords ?? []), ...(criteria.jobTitles ?? []), ...(criteria.technologies ?? [])].some((term) => term.trim())) {
+      const profileSkillTerms = hasSearchTermOverrides
+        ? []
+        : profileSkillSignals([
+            ...profile.skills,
+            ...resumeSkillSignals(profile.resumes).map((name) => ({ name })),
+          ]);
+      if (![...(criteria.keywords ?? []), ...(criteria.jobTitles ?? []), ...(criteria.technologies ?? []), ...profileSkillTerms].some((term) => term.trim())) {
         throw new AppError(409, 'Add a preferred job title or technical skill before discovering jobs.');
       }
       const sources = await prisma.jobSource.findMany({
@@ -282,16 +436,21 @@ export class JobDiscoveryService {
         }] : [];
       });
       stats.providersAttempted = providerSources.length;
+      await persistProgress();
       const successfulSnapshots: { source: JobProviderSource; rawJobs: RawJob[] }[] = [];
+      let adzunaSucceeded = false;
 
       await forEachLimit(providerSources, 3, async ({ source, provider }) => {
         try {
           const rawJobs = await provider.searchJobs(source, criteria);
           stats.fetchedListings += rawJobs.length;
+          await persistProgress();
           for (const raw of rawJobs) {
             const normalized = this.normalizer.normalize(raw, source);
             if (!normalized) continue;
+            const searchableText = `${normalized.title}\n${normalized.description}`;
             if (!matchesSearchCriteria(normalized, criteria) || !matchesCandidateExperience(normalized, profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears))) continue;
+            if (!matchesProfileSkillSignal(searchableText, profileSkillTerms)) continue;
             stats.matchedListings += 1;
             const stored = await this.storage.store(normalized);
             if (stored.kind === 'created') stats.newJobs += 1;
@@ -321,7 +480,9 @@ export class JobDiscoveryService {
             },
           });
           stats.providersSucceeded += 1;
+          if (source.provider === 'ADZUNA') adzunaSucceeded = true;
           successfulSnapshots.push({ source, rawJobs });
+          await persistProgress();
         } catch (error) {
           stats.providersFailed += 1;
           const message = error instanceof Error ? error.message : 'Unknown provider error.';
@@ -335,6 +496,7 @@ export class JobDiscoveryService {
               lastError: message,
             },
           });
+          await persistProgress();
         }
       });
 
@@ -355,6 +517,7 @@ export class JobDiscoveryService {
         where: { id: runId },
         data: { status, finishedAt: new Date(), stats: statsJson(stats) },
       });
+      if (adzunaSucceeded) await this.searches.markAutomaticRun(stats.fetchedListings, stats.matchedListings);
       return stats;
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unknown discovery error.';

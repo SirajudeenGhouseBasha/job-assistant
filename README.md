@@ -63,11 +63,15 @@ The engine only calls public, documented board APIs. Configure one or more board
 GREENHOUSE_BOARD_TOKENS=company-one,company-two
 LEVER_SITES=company-one
 ASHBY_BOARDS=CompanyOne
+# Optional official India listing provider; credentials from developer.adzuna.com
+ADZUNA_APP_ID=your-app-id
+ADZUNA_APP_KEY=your-app-key
+ADZUNA_COUNTRY=in
 JOB_DISCOVERY_ENABLED=true
 JOB_DISCOVERY_INTERVAL_HOURS=24
 ```
 
-No API credentials are required for these public board endpoints. Restart the API after changing configuration; configured and unavailable sources are shown in the Job Discovery dashboard. Daily discovery is disabled until explicitly enabled. Dashboard runs use BullMQ and can be requested manually at any time.
+No API credentials are required for the Greenhouse, Lever, and Ashby public-board endpoints. For Indian job listings, Adzuna's official India API requires its own app ID and key. Discovery uses the saved role, location, work-mode, salary, employment, experience, technical-skill, and active resume skill-section data; contact details and raw resume text never leave the application. Indeed and Naukri do not offer an unauthenticated public job-seeker search API, so they require a separately authorized integration. Restart the API after changing configuration; configured and unavailable sources are shown in the Job Discovery dashboard. Daily discovery is disabled until explicitly enabled. Dashboard runs use BullMQ and can be requested manually at any time.
 
 Apply the Prisma migration and regenerate the client after updating:
 
