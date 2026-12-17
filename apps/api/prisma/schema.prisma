@@ -105,6 +105,38 @@ enum MatchEvaluationStatus {
   FAILED
 }
 
+enum CompanyResearchStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+}
+
+enum ContactVerificationStatus {
+  OFFICIALLY_PUBLISHED
+  PUBLICLY_LISTED
+  PARTIALLY_VERIFIED
+  UNVERIFIED
+}
+
+enum ContactSourceType {
+  OFFICIAL_COMPANY
+  OFFICIAL_CAREERS
+  PUBLIC_JOB_LISTING
+  PUBLIC_PROFESSIONAL_PROFILE
+  PUBLIC_DIRECTORY
+}
+
+enum ApplicationChannelType {
+  ORIGINAL_JOB_LINK
+  COMPANY_CAREERS
+  ALTERNATIVE_FORM
+  RECRUITMENT_EMAIL
+  RECRUITER_PROFILE
+  NONE
+}
+
 model CandidateProfile {
   id                   String               @id @default(cuid())
   fullName             String?
@@ -186,8 +218,12 @@ model Job {
   firstDiscoveredAt       DateTime             @default(now())
   lastVerifiedAt          DateTime?
   status                  JobStatus            @default(ACTIVE)
+  companyId               String?
+  company                 Company?             @relation(fields: [companyId], references: [id], onDelete: SetNull)
   sourceListings          JobSourceListing[]
   matchEvaluations        JobMatchEvaluation[]
+  recruiterContacts       RecruiterContact[]
+  applicationChannels     ApplicationChannel[]
   createdAt               DateTime             @default(now())
   updatedAt               DateTime             @updatedAt
 
@@ -198,6 +234,127 @@ model Job {
   @@index([location])
   @@index([sourceProvider, publishedAt])
   @@index([workArrangement, employmentType])
+  @@index([companyId, status])
+}
+
+model Company {
+  id                     String                @id @default(cuid())
+  name                   String
+  normalizedName         String                @unique
+  website                String?
+  domain                 String?               @unique
+  careersUrl             String?
+  description            String?               @db.Text
+  industry               String?
+  location               String?
+  linkedInUrl            String?
+  recruitmentContactUrl  String?
+  publicRecruitmentEmail String?
+  lastResearchedAt       DateTime?
+  researchStatus         CompanyResearchStatus @default(QUEUED)
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+  jobs                   Job[]
+  researches             CompanyResearch[]
+  contacts               RecruiterContact[]
+  applicationChannels    ApplicationChannel[]
+  researchJobs           ResearchJob[]
+
+  @@index([researchStatus, lastResearchedAt])
+}
+
+model CompanyResearch {
+  id             String                @id @default(cuid())
+  companyId      String
+  status         CompanyResearchStatus
+  summary        String?               @db.Text
+  limitations    String[]              @default([])
+  providers      String[]              @default([])
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime              @default(now())
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactSources ContactSource[]
+  channels       ApplicationChannel[]
+
+  @@index([companyId, createdAt])
+  @@index([status, createdAt])
+}
+
+model RecruiterContact {
+  id                 String                    @id @default(cuid())
+  companyId          String
+  identityKey        String
+  fullName           String
+  jobTitle           String?
+  profileUrl         String?
+  workEmail          String?
+  discoveredAt       DateTime                  @default(now())
+  verificationStatus ContactVerificationStatus @default(UNVERIFIED)
+  confidenceScore    Float                     @default(0)
+  isIrrelevant       Boolean                   @default(false)
+  jobId              String?
+  company            Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  job                Job?                      @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  sources            ContactSource[]
+  channels           ApplicationChannel[]
+
+  @@unique([companyId, identityKey])
+  @@index([companyId, isIrrelevant, discoveredAt])
+  @@index([jobId])
+}
+
+model ContactSource {
+  id         String            @id @default(cuid())
+  contactId  String?
+  researchId String?
+  sourceType ContactSourceType
+  url        String
+  evidence   String?           @db.Text
+  createdAt  DateTime          @default(now())
+  contact    RecruiterContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  research   CompanyResearch?  @relation(fields: [researchId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, url])
+  @@index([researchId, createdAt])
+}
+
+model ApplicationChannel {
+  id            String                 @id @default(cuid())
+  companyId     String
+  jobId         String
+  researchId    String?
+  contactId     String?
+  type          ApplicationChannelType
+  url           String?
+  email         String?
+  sourceUrl     String?
+  reason        String                 @db.Text
+  isRecommended Boolean                @default(false)
+  createdAt     DateTime               @default(now())
+  company       Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  job           Job                    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  research      CompanyResearch?       @relation(fields: [researchId], references: [id], onDelete: SetNull)
+  contact       RecruiterContact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@index([jobId, researchId, isRecommended])
+  @@index([companyId, createdAt])
+}
+
+model ResearchJob {
+  id         String                @id @default(cuid())
+  companyId  String
+  status     CompanyResearchStatus @default(QUEUED)
+  progress   Int                   @default(0)
+  error      String?               @db.Text
+  queuedAt   DateTime              @default(now())
+  startedAt  DateTime?
+  finishedAt DateTime?
+  updatedAt  DateTime              @updatedAt
+  company    Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, queuedAt])
+  @@index([status, queuedAt])
 }
 
 model JobSourceListing {
@@ -235,25 +392,25 @@ model DiscoveryRun {
 }
 
 model JobSearch {
-  id                 String          @id @default(cuid())
+  id                 String           @id @default(cuid())
   candidateProfileId String
   sourceProvider     String
   mode               JobSearchMode
-  status             JobSearchStatus @default(GENERATED)
+  status             JobSearchStatus  @default(GENERATED)
   criteriaHash       String
   query              String
   description        String
   searchUrl          String?
   criteria           Json
-  generatedAt        DateTime        @default(now())
+  generatedAt        DateTime         @default(now())
   lastExecutedAt     DateTime?
   lastRetrievedAt    DateTime?
   lastProcessedAt    DateTime?
-  retrievedCount     Int             @default(0)
-  processedCount     Int             @default(0)
-  lastError          String?         @db.Text
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
+  retrievedCount     Int              @default(0)
+  processedCount     Int              @default(0)
+  lastError          String?          @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
   candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
 
   @@unique([candidateProfileId, sourceProvider, criteriaHash])

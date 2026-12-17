@@ -1,16 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { BriefcaseBusiness, CheckCircle2, FileText, GraduationCap, LayoutDashboard, LoaderCircle, MapPin, Plus, Settings, Sparkles, Trash2, Upload, UserRound, Wrench } from 'lucide-react';
+import { BriefcaseBusiness, Building2, CheckCircle2, FileText, GraduationCap, LayoutDashboard, LoaderCircle, MapPin, Plus, Settings, Sparkles, Trash2, Upload, UserRound, Wrench } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { JobsDashboard } from './JobsDashboard';
 import { JobMatchesDashboard } from './JobMatchesDashboard';
+import { CompanyIntelligenceDashboard } from './CompanyIntelligenceDashboard';
 
 declare namespace JSX {
   type Element = ReactNode;
 }
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
-type Tab = 'overview' | 'personal' | 'experience' | 'education' | 'skills' | 'preferences' | 'resumes' | 'jobs' | 'matches';
+type Tab = 'overview' | 'personal' | 'experience' | 'education' | 'skills' | 'preferences' | 'resumes' | 'jobs' | 'matches' | 'companies';
 type Profile = Record<string, any> & { educations?: any[]; workExperiences?: any[]; skills?: any[]; jobPreference?: any; resumes?: any[] };
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -26,6 +27,7 @@ const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = 
   { label: 'Technical skills', tab: 'skills', icon: Wrench }, { label: 'Job preferences', tab: 'preferences', icon: MapPin },
   { label: 'Resume library', tab: 'resumes', icon: FileText }, { label: 'Job discovery', tab: 'jobs', icon: BriefcaseBusiness },
   { label: 'Job Matches', tab: 'matches', icon: Sparkles },
+  { label: 'Company Intelligence', tab: 'companies', icon: Building2 },
 ];
 
 export function App() {
@@ -59,6 +61,7 @@ function Page({ tab, profile, invalidate, navigate }: { tab: Tab; profile: Profi
   if (tab === 'matches') return profile
     ? <JobMatchesDashboard/>
     : <Empty title="Create your profile first" description="Job matching uses your saved skills, experience, education, and preferences." action="Add personal information" onClick={() => navigate('personal')}/>;
+  if (tab === 'companies') return <CompanyIntelligenceDashboard/>;
   return <Resumes profile={profile} invalidate={invalidate}/>;
 }
 

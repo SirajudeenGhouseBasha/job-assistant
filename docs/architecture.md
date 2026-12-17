@@ -32,6 +32,8 @@ BullMQ queues are separate for discovery, detail extraction, verification, histo
 
 Provider support and configuration instructions are documented in [the job discovery guide](./job-discovery.md).
 
+Company research and source-attributed contact discovery are documented in [the Company Intelligence guide](./company-intelligence.md).
+
 ## Job matching
 
 `modules/job-matching` fingerprints the saved candidate profile and completed resume extractions, calculates transparent weighted match factors, evaluates explicit eligibility constraints, and stores one evaluation per job/profile version. A BullMQ worker processes evaluations with retries. The optional OpenAI-compatible evaluator supplies only validated role/education factor suggestions; factual skill evidence, eligibility, explanations, and final weighted score are computed by the application. Missing provider configuration or provider errors fall back to deterministic analysis.

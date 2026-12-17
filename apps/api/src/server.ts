@@ -5,6 +5,10 @@ import { prisma } from './lib/prisma.js';
 import { redis } from './lib/redis.js';
 import { startJobWorkers, stopJobWorkers } from './workers/job-discovery.worker.js';
 import { startJobMatchingWorker, stopJobMatchingWorker } from './workers/job-matching.worker.js';
+import {
+  startCompanyResearchWorker,
+  stopCompanyResearchWorker,
+} from './workers/company-research.worker.js';
 
 const app = createApp();
 const server = app.listen(env.API_PORT, () => {
@@ -14,6 +18,7 @@ const server = app.listen(env.API_PORT, () => {
 try {
   await startJobWorkers();
   await startJobMatchingWorker();
+  await startCompanyResearchWorker();
 } catch (error) {
   logger.fatal({ err: error }, 'Unable to start background job workers');
   server.close(() => process.exit(1));
@@ -24,6 +29,7 @@ async function shutdown(signal: string) {
   server.close(async () => {
     await stopJobWorkers();
     await stopJobMatchingWorker();
+    await stopCompanyResearchWorker();
     await Promise.all([prisma.$disconnect(), redis.quit()]);
     process.exit(0);
   });
