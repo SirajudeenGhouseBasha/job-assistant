@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 
+import { AlertBanner, PageHeader, RefreshButton } from './components/ui';
+
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -207,38 +209,33 @@ export function ApplicationTrackerDashboard() {
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-600">
-            <Kanban size={16} /> End-to-End Pipeline
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">Application Tracker</h1>
-          <p className="mt-2 text-slate-600">
-            Centralized pipeline across job discovery, matching, outreach, automated applications,
-            Gmail replies, interviews, and follow-ups.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            disabled={mutate.isPending}
-            onClick={() => mutate.mutate({ path: '/tracker/gmail/sync' })}
-          >
-            <Mail size={15} /> Sync Gmail
-          </button>
-          <button
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            onClick={() => void refreshAll()}
-          >
-            <RefreshCw size={15} /> Refresh
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="End-to-End Pipeline"
+        eyebrowIcon={<Kanban size={13} />}
+        title="Application Tracker"
+        description="Centralized pipeline across job discovery, matching, outreach, automated applications, Gmail replies, interviews, and follow-ups."
+        actions={
+          <>
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={mutate.isPending}
+              onClick={() => mutate.mutate({ path: '/tracker/gmail/sync' })}
+            >
+              <Mail size={15} className={mutate.isPending ? 'animate-pulse text-blue-600' : ''} />
+              Sync Gmail
+            </button>
+            <RefreshButton
+              isRefreshing={analytics.isFetching || appsQuery.isFetching}
+              lastUpdated={appsQuery.dataUpdatedAt}
+              onClick={() => void refreshAll()}
+            />
+          </>
+        }
+      />
 
       {notice && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900">
-          {notice}
-        </div>
+        <AlertBanner tone="info" message={notice} onDismiss={() => setNotice('')} />
       )}
 
       {/* Summary Statistics */}

@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
+import { AlertBanner, PageHeader, RefreshButton } from './components/ui';
+
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -188,48 +190,31 @@ export function JobApplicationsDashboard() {
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-600">
-            <ClipboardCheck size={16} /> Playwright Approval-First Engine
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">Job Applications</h1>
-          <p className="mt-2 text-slate-600">
-            Analyze forms, map saved profile data, attach approved resumes, and review every field
-            before explicit submission approval.
-          </p>
-        </div>
-        <button
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-          onClick={() => void refreshAll()}
-        >
-          <RefreshCw size={15} /> Refresh
-        </button>
-      </div>
+      <PageHeader
+        eyebrow="Playwright Approval-First Engine"
+        eyebrowIcon={<ClipboardCheck size={13} />}
+        title="Job Applications"
+        description="Analyze forms, map saved profile data, attach approved resumes, and review every field before explicit submission approval."
+        actions={
+          <RefreshButton
+            isRefreshing={summary.isFetching || list.isFetching || detail.isFetching}
+            lastUpdated={list.dataUpdatedAt}
+            onClick={() => void refreshAll()}
+          />
+        }
+      />
 
       {!metrics.automationEnabled && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-          <AlertTriangle size={18} className="mt-0.5 shrink-0" />
-          <div>
-            <p className="font-semibold">Browser automation is disabled in environment config.</p>
-            <p className="mt-1">
-              Set <code>BROWSER_AUTOMATION_ENABLED=true</code> and add target career-site hosts to{' '}
-              <code>BROWSER_AUTOMATION_ALLOWED_HOSTS</code> in <code>.env</code>, then restart the
-              API.
-            </p>
-          </div>
-        </div>
+        <AlertBanner
+          tone="warning"
+          title="Browser automation is disabled in environment config."
+          message="Set BROWSER_AUTOMATION_ENABLED=true and add target career-site hosts to BROWSER_AUTOMATION_ALLOWED_HOSTS in .env, then restart the API."
+        />
       )}
 
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          {(error as Error).message}
-        </div>
-      )}
+      {error && <AlertBanner tone="error" message={(error as Error).message} />}
       {notice && !error && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800">
-          {notice}
-        </div>
+        <AlertBanner tone="info" message={notice} onDismiss={() => setNotice('')} />
       )}
 
       {/* Queue KPI cards */}
