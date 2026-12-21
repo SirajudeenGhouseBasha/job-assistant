@@ -6,13 +6,17 @@ import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getJobQueueCounts, enqueueJobDiscovery, enqueueJobVerification } from './job-queue.service.js';
 import { candidateSeniorityExclusions, deriveRoleKeywords, profileSkillSignals } from './job-discovery.service.js';
+import { JobApplicationDraftService } from './job-application-draft.service.js';
+import { JobRelevanceService } from './job-relevance.service.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
 import { JobSearchService } from './job-search.service.js';
-import { historyQuerySchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema } from './job.schemas.js';
+import { historyQuerySchema, jobIdSchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema } from './job.schemas.js';
 
 export const jobRouter = Router();
 const registry = new JobSourceRegistryService();
 const searchService = new JobSearchService();
+const relevanceService = new JobRelevanceService();
+const applicationDraftService = new JobApplicationDraftService();
 
 function locationSearchTerms(locations: string[]) {
   const terms = new Set<string>();
@@ -158,6 +162,12 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
     status: query.status as JobStatus,
     ...(conditions.length ? { AND: conditions } : {}),
   };
+
+  if (query.sortBy === 'relevance') {
+    response.status(200).json(await relevanceService.rankedPage(where, query));
+    return;
+  }
+
   const [jobs, total] = await Promise.all([
     prisma.job.findMany({
       where,
@@ -234,6 +244,10 @@ jobRouter.get('/jobs/searches', asyncHandler(async (_request, response) => {
   response.status(200).json({ data: await searchService.list() });
 }));
 
+jobRouter.get('/jobs/searches/links', asyncHandler(async (_request, response) => {
+  response.status(200).json({ data: await searchService.groupedLinks() });
+}));
+
 jobRouter.post('/jobs/searches/generate', asyncHandler(async (_request, response) => {
   response.status(201).json({ data: await searchService.generate() });
 }));
@@ -252,6 +266,11 @@ jobRouter.post('/jobs/search', asyncHandler(async (request, response) => {
   const criteria = jobSearchCriteriaSchema.parse(request.body);
   const result = await enqueueJobDiscovery(criteria);
   response.status(202).json({ data: { ...result, status: 'QUEUED' } });
+}));
+
+jobRouter.post('/jobs/:id/application-draft', asyncHandler(async (request, response) => {
+  const id = parseJobId(request.params.id);
+  response.status(200).json({ data: await applicationDraftService.create(id) });
 }));
 
 jobRouter.get('/jobs/:id', asyncHandler(async (request, response) => {
@@ -277,6 +296,5 @@ jobRouter.patch('/jobs/:id/status', asyncHandler(async (request, response) => {
 }));
 
 function parseJobId(value: string | string[] | undefined) {
-  if (typeof value !== 'string' || value.length < 1 || value.length > 64) throw new AppError(400, 'Invalid job ID.');
-  return value;
+  return jobIdSchema.parse(value);
 }

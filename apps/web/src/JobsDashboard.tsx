@@ -31,7 +31,17 @@ type Job = {
   applicationInstructions: string | null;
   requiredSkills: string[];
   preferredSkills: string[];
+  relevance?: {
+    score: number;
+    isHardMismatch: boolean;
+    mismatchReason: string | null;
+    breakdown: { title: number; skill: number; seniority: number; location: number };
+    matchedSkills: string[];
+    missingSkills: string[];
+  };
 };
+type SearchLink = { label: string; searchUrl: string; sourceProvider: string; description: string };
+type SearchLinkGroup = { platform: string; roleVariant: string; locationVariant: string; links: SearchLink[] };
 type Filters = {
   keyword: string;
   skills: string;
@@ -49,6 +59,16 @@ type Filters = {
 };
 type Page<T> = { data: T[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } };
 type JobSearch = { id: string; sourceProvider: string; mode: 'AUTOMATED' | 'EXTERNAL_LINK'; status: string; description: string; searchUrl: string | null; lastExecutedAt: string | null };
+type ApplicationDraft = {
+  jobId: string;
+  jobTitle: string;
+  companyName: string;
+  summary: string;
+  coverNote: string;
+  applyLink: { label: string; url: string } | null;
+  gaps: string[];
+  notice: string;
+};
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
@@ -60,8 +80,9 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return (body?.pagination ? body : body?.data) as T;
 }
 
-function listQuery(filters: Filters, page: number, verifiedSince: string | null) {
+function listQuery(filters: Filters, page: number, verifiedSince: string | null, sortBy: 'firstDiscoveredAt' | 'relevance') {
   const params = new URLSearchParams({ page: String(page), pageSize: '15', status: filters.status });
+  if (sortBy === 'relevance') params.set('sortBy', 'relevance');
   if (filters.keyword) params.set('keyword', filters.keyword);
   if (filters.location) params.set('location', filters.location);
   if (filters.source) params.set('source', filters.source);
@@ -118,15 +139,20 @@ export function JobsDashboard() {
   const [notice, setNotice] = useState('');
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [verifiedSince, setVerifiedSince] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'relevance'>('firstDiscoveredAt');
+  const [draftJobId, setDraftJobId] = useState<string | null>(null);
+  const [applicationDraftResult, setApplicationDraftResult] = useState<ApplicationDraft | null>(null);
+  const [applicationDraftError, setApplicationDraftError] = useState('');
   const client = useQueryClient();
   const jobsQuery = useQuery({
-    queryKey: ['jobs', filters, page, verifiedSince],
-    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince)}`),
+    queryKey: ['jobs', filters, page, verifiedSince, sortBy],
+    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince, sortBy)}`),
     refetchInterval: 15_000,
   });
   const statsQuery = useQuery({ queryKey: ['job-stats'], queryFn: () => api<any>('/jobs/stats'), refetchInterval: 15_000 });
   const sourceQuery = useQuery({ queryKey: ['job-sources'], queryFn: () => api<any[]>('/jobs/sources'), refetchInterval: 60_000 });
   const searchQuery = useQuery({ queryKey: ['job-searches'], queryFn: () => api<JobSearch[]>('/jobs/searches'), refetchInterval: 60_000 });
+  const linkGroupsQuery = useQuery({ queryKey: ['job-search-link-groups'], queryFn: () => api<SearchLinkGroup[]>('/jobs/searches/links'), refetchInterval: 60_000 });
   const historyQuery = useQuery({
     queryKey: ['job-history'],
     queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'),
@@ -151,6 +177,7 @@ export function JobsDashboard() {
     client.invalidateQueries({ queryKey: ['job-history'] }),
     client.invalidateQueries({ queryKey: ['job-sources'] }),
     client.invalidateQueries({ queryKey: ['job-searches'] }),
+    client.invalidateQueries({ queryKey: ['job-search-link-groups'] }),
   ]);
   const discover = useMutation({
     mutationFn: (criteria: Record<string, unknown>) => api<{ runId: string; duplicate: boolean }>('/jobs/discovery/run', {
@@ -174,6 +201,11 @@ export function JobsDashboard() {
   const openSearch = useMutation({
     mutationFn: (id: string) => api<JobSearch>(`/jobs/searches/${id}/open`, { method: 'POST' }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['job-searches'] }),
+  });
+  const applicationDraft = useMutation({
+    mutationFn: (jobId: string) => api<ApplicationDraft>(`/jobs/${jobId}/application-draft`, { method: 'POST' }),
+    onSuccess: (result) => setApplicationDraftResult(result),
+    onError: (error) => setApplicationDraftError((error as Error).message),
   });
 
   const handleFilterSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -212,6 +244,38 @@ export function JobsDashboard() {
     discover.mutate(criteria);
   };
 
+  const openApplicationDraft = (jobId: string) => {
+    setDraftJobId(jobId);
+    setApplicationDraftResult(null);
+    setApplicationDraftError('');
+    applicationDraft.mutate(jobId);
+  };
+
+  const copyApplicationDraft = async () => {
+    if (!applicationDraftResult) return;
+    const text = [
+      `Application draft: ${applicationDraftResult.jobTitle} at ${applicationDraftResult.companyName}`,
+      '',
+      'Short summary',
+      applicationDraftResult.summary,
+      '',
+      'Cover note',
+      applicationDraftResult.coverNote,
+      '',
+      'Gaps to review',
+      ...applicationDraftResult.gaps.map((gap) => `- ${gap}`),
+      '',
+      `Open job posting: ${applicationDraftResult.applyLink?.url ?? 'No safe application URL was provided.'}`,
+      applicationDraftResult.notice,
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setNotice('Application draft copied. Review it before submitting.');
+    } catch {
+      setNotice('Clipboard unavailable. Select the draft text to copy it manually.');
+    }
+  };
+
   const stats = statsQuery.data;
   const result = jobsQuery.data;
   const jobs = result?.data ?? [];
@@ -220,7 +284,7 @@ export function JobsDashboard() {
   );
   const linkedInSearches = sortSearches((searchQuery.data ?? []).filter((search) => search.sourceProvider === 'LINKEDIN')).slice(0, 8);
   const otherExternalSearches = sortSearches((searchQuery.data ?? []).filter((search) => search.mode === 'EXTERNAL_LINK' && search.sourceProvider !== 'LINKEDIN')).slice(0, 6);
-  const loadError = jobsQuery.error ?? statsQuery.error ?? sourceQuery.error ?? historyQuery.error ?? searchQuery.error ?? runQuery.error;
+  const loadError = jobsQuery.error ?? statsQuery.error ?? sourceQuery.error ?? historyQuery.error ?? searchQuery.error ?? linkGroupsQuery.error ?? runQuery.error;
 
   return (
     <section className="space-y-7">
@@ -274,13 +338,22 @@ export function JobsDashboard() {
             </div>
           </form>
 
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">Opportunities{verifiedSince ? ' from this search' : ''} <span className="ml-1 text-sm font-normal text-slate-500">{result?.pagination?.total ?? ''}</span></h2>
-            <button onClick={() => void refresh()} className="rounded-lg border bg-white p-2 text-slate-500 hover:text-blue-600" aria-label="Refresh jobs"><RefreshCw size={16}/></button>
+            <div className="flex items-center gap-2">
+              <button
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${sortBy === 'relevance' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'bg-white text-slate-600'}`}
+                onClick={() => { setPage(1); setSortBy(sortBy === 'relevance' ? 'firstDiscoveredAt' : 'relevance'); }}
+                aria-pressed={sortBy === 'relevance'}
+              >
+                <Sparkles size={14} className="mr-1 inline"/>{sortBy === 'relevance' ? 'Ranked by profile fit' : 'Rank by profile fit'}
+              </button>
+              <button onClick={() => void refresh()} className="rounded-lg border bg-white p-2 text-slate-500 hover:text-blue-600" aria-label="Refresh jobs"><RefreshCw size={16}/></button>
+            </div>
           </div>
           {jobsQuery.isLoading ? <LoadingState/> : jobs.length === 0 ? <EmptyState title="No jobs match these filters" description="Adjust the filters or clear them to see more listings. A completed run's checked and matched counts appear in Discovery history."/> : (
             <div className="space-y-3">
-              {jobs.map((job) => <JobCard key={job.id} job={job} onOpen={() => setSelectedId(job.id)} onStatus={(status) => statusChange.mutate({ id: job.id, status })}/>)}
+              {jobs.map((job) => <JobCard key={job.id} job={job} onOpen={() => setSelectedId(job.id)} onDraft={() => openApplicationDraft(job.id)} onStatus={(status) => statusChange.mutate({ id: job.id, status })}/>)}
               <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
                 <span>Page {result?.pagination?.page ?? 1} of {Math.max(result?.pagination?.totalPages ?? 1, 1)}</span>
                 <div className="flex gap-2"><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</button><button className="rounded border px-3 py-1 disabled:opacity-40" disabled={page >= (result?.pagination?.totalPages ?? 1)} onClick={() => setPage(page + 1)}>Next</button></div>
@@ -293,7 +366,34 @@ export function JobsDashboard() {
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-1 font-semibold">LinkedIn searches for you</h2>
             <p className="mb-4 text-xs text-slate-500">Generated from your saved roles, skills, active-resume skill section, locations and work preferences. Opening a link searches LinkedIn directly; LinkedIn listings are not imported without an authorized integration.</p>
-            {searchQuery.isLoading ? <LoadingState/> : linkedInSearches.length === 0 ? <p className="text-sm text-slate-500">Run discovery to generate LinkedIn searches.</p> : <div className="space-y-3">{linkedInSearches.map((search) => <div key={search.id} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0"><div className="flex items-start justify-between gap-2"><div><b className="text-sm">LinkedIn</b><p className="mt-0.5 text-xs text-slate-600">{search.description}</p></div>{search.searchUrl && <a className="shrink-0 rounded border px-2 py-1 text-xs font-semibold text-blue-700" href={search.searchUrl} target="_blank" rel="noreferrer" onClick={() => openSearch.mutate(search.id)}>Open <ExternalLink size={12} className="inline"/></a>}</div><p className="mt-1 text-[11px] text-slate-500">{format(search.status)}{search.lastExecutedAt ? ` · opened ${new Date(search.lastExecutedAt).toLocaleDateString()}` : ''}</p></div>)}</div>}
+            {searchQuery.isLoading ? <LoadingState/> : linkedInSearches.length === 0 ? <p className="text-sm text-slate-500">Run discovery to generate LinkedIn searches.</p> : <div className="space-y-3">{linkedInSearches.map((search) => <div key={search.id} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0"><div className="flex items-start justify-between gap-2"><div><b className="text-sm">LinkedIn</b><p className="mt-0.5 text-xs text-slate-600">{search.description}</p></div>{search.searchUrl && <a className="shrink-0 rounded border px-2 py-1 text-xs font-semibold text-blue-700" href={search.searchUrl} target="_blank" rel="noopener noreferrer" onClick={() => openSearch.mutate(search.id)}>Open <ExternalLink size={12} className="inline"/></a>}</div><p className="mt-1 text-[11px] text-slate-500">{format(search.status)}{search.lastExecutedAt ? ` · opened ${new Date(search.lastExecutedAt).toLocaleDateString()}` : ''}</p></div>)}</div>}
+          </section>
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+            <h2 className="mb-1 font-semibold">Profile search links</h2>
+            <p className="mb-4 text-xs text-slate-500">Generated for platforms without a public search API. Links open the platform in a new tab; the app never fetches or applies through them.</p>
+            {linkGroupsQuery.isLoading ? <LoadingState/> : (linkGroupsQuery.data ?? []).length === 0 ? <p className="text-sm text-slate-500">Run discovery to generate profile search links.</p> : (
+              <div className="space-y-4">
+                {(linkGroupsQuery.data ?? []).map((group, index) => (
+                  <div key={`${group.platform}-${group.roleVariant}-${group.locationVariant}-${index}`} className="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
+                    <p className="text-xs font-semibold text-slate-700">{group.platform} · {group.roleVariant} · {group.locationVariant}</p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {group.links.map((link) => (
+                        <a
+                          key={link.searchUrl}
+                          className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:border-blue-200"
+                          href={link.searchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={link.description}
+                        >
+                          {link.label}<ExternalLink size={11} className="ml-1 inline"/>
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
           <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
             <h2 className="mb-4 font-semibold">Job sources</h2>
@@ -311,6 +411,13 @@ export function JobsDashboard() {
       </div>
 
       {selectedId && <JobDetails job={detailQuery.data} loading={detailQuery.isLoading} error={detailQuery.error as Error | null} onClose={() => setSelectedId(null)} onStatus={(status) => statusChange.mutate({ id: selectedId, status })}/>}
+      {draftJobId && <ApplicationDraftDialog
+        draft={applicationDraftResult}
+        loading={applicationDraft.isPending}
+        error={applicationDraftError || (applicationDraft.error as Error | null)?.message || ''}
+        onClose={() => setDraftJobId(null)}
+        onCopy={() => void copyApplicationDraft()}
+      />}
     </section>
   );
 }
@@ -344,14 +451,17 @@ function ProgressNumber({ label, value }: { label: string; value: string | numbe
   return <div className="rounded-lg bg-white/80 p-3"><p className="text-xs text-blue-800">{label}</p><p className="mt-1 text-lg font-bold">{value}</p></div>;
 }
 
-function JobCard({ job, onOpen, onStatus }: { job: Job; onOpen: () => void; onStatus: (status: JobStatus) => void }) {
+function JobCard({ job, onOpen, onDraft, onStatus }: { job: Job; onOpen: () => void; onDraft: () => void; onStatus: (status: JobStatus) => void }) {
   const salary = job.minimumSalary == null && job.maximumSalary == null
     ? 'Salary not listed'
     : `${job.salaryCurrency ?? ''} ${job.minimumSalary ?? '?'}${job.maximumSalary == null ? '' : ` – ${job.maximumSalary}`} ${job.salaryPeriod ?? ''}`.trim();
   return <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-200">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <button className="text-left" onClick={onOpen}><h3 className="text-lg font-semibold text-slate-900 hover:text-blue-700">{job.title}</h3><p className="mt-1 font-medium text-slate-600">{job.companyName}</p></button>
-      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{format(job.sourceProvider)}</span>
+      <div className="flex items-center gap-2">
+        {job.relevance && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700" title={`Title ${job.relevance.breakdown.title} · Skills ${job.relevance.breakdown.skill} · Seniority ${job.relevance.breakdown.seniority} · Location ${job.relevance.breakdown.location}`}>Fit {job.relevance.score}</span>}
+        <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{format(job.sourceProvider)}</span>
+      </div>
     </div>
     <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
       {job.location && <span className="flex items-center gap-1"><MapPin size={14}/>{job.location}</span>}
@@ -363,12 +473,44 @@ function JobCard({ job, onOpen, onStatus }: { job: Job; onOpen: () => void; onSt
       <span className="text-xs text-slate-500">Discovered {new Date(job.firstDiscoveredAt).toLocaleDateString()}</span>
       <div className="flex items-center gap-2">
         {job.status !== 'SAVED' && <button className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700" onClick={() => onStatus('SAVED')}>Save</button>}
+        <button className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50" onClick={onDraft}>Draft application</button>
         <button className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-red-700" onClick={() => onStatus('IRRELEVANT')}>Not relevant</button>
-        <a className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700" href={job.originalUrl} target="_blank" rel="noreferrer">Original <ExternalLink size={13} className="inline"/></a>
+        <a className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700" href={job.originalUrl} target="_blank" rel="noopener noreferrer">Original <ExternalLink size={13} className="inline"/></a>
         <button className="button !px-3 !py-1.5 text-xs" onClick={onOpen}>Details</button>
       </div>
     </div>
   </article>;
+}
+
+function ApplicationDraftDialog({ draft, loading, error, onClose, onCopy }: {
+  draft: ApplicationDraft | null;
+  loading: boolean;
+  error: string;
+  onClose: () => void;
+  onCopy: () => void;
+}) {
+  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/40" onMouseDown={(event) => {if (event.target === event.currentTarget) onClose();}}>
+    <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white p-6 shadow-2xl">
+      <div className="mb-6 flex items-start justify-between">
+        <div><p className="text-sm text-blue-600">Review-only application draft</p><h2 className="mt-1 text-2xl font-bold">{draft?.jobTitle ?? 'Preparing draft…'}</h2>{draft && <p className="mt-1 text-slate-600">{draft.companyName}</p>}</div>
+        <button onClick={onClose} className="rounded-lg border p-2 text-slate-500" aria-label="Close application draft"><X size={18}/></button>
+      </div>
+      {loading && <LoadingState/>}
+      {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+      {draft && <div className="space-y-5">
+        <section className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">{draft.notice}</section>
+        <section><h3 className="mb-2 font-semibold">Short summary</h3><p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{draft.summary}</p></section>
+        <section><h3 className="mb-2 font-semibold">Cover note draft</h3><p className="whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-700">{draft.coverNote}</p></section>
+        <section><h3 className="mb-2 font-semibold">Gaps to check</h3>{draft.gaps.length === 0 ? <p className="text-sm text-slate-600">No structured gaps detected.</p> : <ul className="list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">{draft.gaps.map((gap, index) => <li key={`${index}-${gap}`}>{gap}</li>)}</ul>}</section>
+        <section className="flex flex-wrap gap-2 border-t pt-4">
+          <button className="button" onClick={onCopy}>Copy draft</button>
+          {draft.applyLink
+            ? <a className="rounded-lg border px-4 py-2 text-sm font-semibold text-blue-700" href={draft.applyLink.url} target="_blank" rel="noopener noreferrer">{draft.applyLink.label} <ExternalLink size={15} className="inline"/></a>
+            : <span className="rounded-lg border px-4 py-2 text-sm text-slate-500">No safe application URL was provided; open the original listing manually.</span>}
+        </section>
+      </div>}
+    </aside>
+  </div>;
 }
 
 function SourceRow({ source }: { source: any }) {
@@ -398,8 +540,8 @@ function JobDetails({ job, loading, error, onClose, onStatus }: { job: Job | und
         {job.applicationInstructions && <TextSection title="Application instructions" items={job.applicationInstructions.split('\n')}/>}
         <div><h3 className="mb-2 font-semibold">Description</h3><div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{job.description || 'No description was provided by the source.'}</div></div>
         <div className="flex flex-wrap gap-2 border-t pt-4">
-          <a className="button" href={job.originalUrl} target="_blank" rel="noreferrer">Original listing <ExternalLink size={15}/></a>
-          {job.applicationUrl && job.applicationUrl !== job.originalUrl && <a className="rounded-lg border px-4 py-2 text-sm font-semibold" href={job.applicationUrl} target="_blank" rel="noreferrer">Application page <ExternalLink size={15} className="inline"/></a>}
+          <a className="button" href={job.originalUrl} target="_blank" rel="noopener noreferrer">Original listing <ExternalLink size={15}/></a>
+          {job.applicationUrl && job.applicationUrl !== job.originalUrl && <a className="rounded-lg border px-4 py-2 text-sm font-semibold" href={job.applicationUrl} target="_blank" rel="noopener noreferrer">Application page <ExternalLink size={15} className="inline"/></a>}
           <button className="rounded-lg border px-4 py-2 text-sm font-semibold" onClick={() => onStatus('SAVED')}>Save</button>
           <button className="rounded-lg border px-4 py-2 text-sm font-semibold text-red-700" onClick={() => onStatus('IRRELEVANT')}>Mark irrelevant</button>
         </div>

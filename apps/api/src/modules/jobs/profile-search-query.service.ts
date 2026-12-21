@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 
+import { INDIA_CAREER_TARGETS } from './company-career-targets.js';
+
 export type GeneratedSearchMode = 'AUTOMATED' | 'EXTERNAL_LINK';
 
 export type ProfileSearchInput = {
@@ -31,13 +33,50 @@ export type GeneratedSearch = {
   criteria: Record<string, unknown>;
 };
 
-type SearchVariant = {
-  title: string;
-  skills: string[];
-  location: string;
+export type GeneratedSearchLink = GeneratedSearch & {
+  label: string;
+  roleVariant: string;
+  locationVariant: string;
 };
 
-const MAX_VARIANTS = 24;
+export type ProfileSearchLinkGroup = {
+  platform: string;
+  roleVariant: string;
+  locationVariant: string;
+  links: GeneratedSearchLink[];
+};
+
+type SearchVariant = {
+  title: string;
+  keywords: string;
+  secondarySkills: string[];
+  location: string;
+  locationVariant: 'city' | 'remote' | 'hybrid';
+};
+
+const PLATFORMS: GeneratedSearch['sourceProvider'][] = ['LINKEDIN', 'NAUKRI', 'INDEED', 'GOOGLE', 'COMPANY_CAREERS', 'ADZUNA'];
+const MAX_LINKS = 40;
+const MAX_VARIANTS = Math.floor(MAX_LINKS / PLATFORMS.length);
+const PLATFORM_LABELS: Record<GeneratedSearch['sourceProvider'], string> = {
+  ADZUNA: 'Adzuna',
+  LINKEDIN: 'LinkedIn',
+  NAUKRI: 'Naukri',
+  INDEED: 'Indeed India',
+  GOOGLE: 'Google',
+  COMPANY_CAREERS: 'Company careers',
+};
+
+const TITLE_SYNONYMS: Record<string, string[]> = {
+  'software developer': ['Software Engineer', 'SDE'],
+  'software engineer': ['Software Developer', 'SDE'],
+  'backend developer': ['Backend Engineer', 'Node.js Developer'],
+  'backend engineer': ['Backend Developer', 'Node.js Engineer'],
+  'frontend developer': ['Frontend Engineer', 'React Developer'],
+  'full stack developer': ['Full Stack Engineer', 'MERN Developer'],
+  'full stack engineer': ['Full Stack Developer', 'MERN Developer'],
+  'data scientist': ['Machine Learning Scientist'],
+  devops: ['SRE', 'Platform Engineer'],
+};
 
 function unique(values: Array<string | null | undefined>) {
   const seen = new Set<string>();
@@ -47,10 +86,6 @@ function unique(values: Array<string | null | undefined>) {
     seen.add(trimmed.toLowerCase());
     return [trimmed];
   });
-}
-
-function has(values: string[], expression: RegExp) {
-  return values.some((value) => expression.test(value));
 }
 
 export function deriveSearchTitles(profile: ProfileSearchInput) {
@@ -94,17 +129,67 @@ function slug(value: string) {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || 'jobs';
 }
 
-function url(provider: GeneratedSearch['sourceProvider'], variant: SearchVariant) {
-  const keywords = [variant.title, ...variant.skills].join(' ');
-  const query = encodeURIComponent(keywords);
+function quotedTitleGroup(title: string) {
+  const key = title.trim().toLocaleLowerCase().replace(/[^\p{L}\p{N}+]+/gu, ' ').trim();
+  return unique([title, ...(TITLE_SYNONYMS[key] ?? [])]).slice(0, 3).map((value) => `"${value}"`).join(' OR ');
+}
+
+function experienceLevel(years: number | null) {
+  if (years == null || !Number.isFinite(years)) return null;
+  if (years <= 2) return '2';
+  if (years <= 4) return '3';
+  if (years <= 7) return '4';
+  return '5';
+}
+
+function locationVariants(profile: ProfileSearchInput) {
+  const modes = (profile.preference?.workModes ?? []).map((mode) => mode.toUpperCase());
+  const cities = unique([...(profile.preference?.preferredLocations ?? []), profile.currentLocation])
+    .filter((value) => !/^(remote|anywhere|global)/i.test(value.trim()));
+  const primary = cities[0] ?? 'India';
+  const alias = /\bbengaluru\b/i.test(primary)
+    ? primary.replace(/\bbengaluru\b/gi, 'Bangalore')
+    : /\bbangalore\b/i.test(primary) ? primary.replace(/\bbangalore\b/gi, 'Bengaluru') : null;
+  const variants: Array<Pick<SearchVariant, 'location' | 'locationVariant'>> = [
+    { location: alias ? `${primary} / ${alias}` : primary, locationVariant: 'city' },
+  ];
+  if (modes.includes('REMOTE')) variants.push({ location: 'Remote, India', locationVariant: 'remote' });
+  if (modes.includes('HYBRID')) variants.push({ location: `Hybrid, ${primary}`, locationVariant: 'hybrid' });
+  return variants.slice(0, MAX_VARIANTS);
+}
+
+function buildUrl(
+  provider: GeneratedSearch['sourceProvider'],
+  variant: SearchVariant,
+  experience: string | null,
+) {
+  const keywords = encodeURIComponent(variant.keywords);
   const location = encodeURIComponent(variant.location);
   switch (provider) {
-    case 'LINKEDIN': return `https://www.linkedin.com/jobs/search/?keywords=${query}&location=${location}`;
-    case 'NAUKRI': return `https://www.naukri.com/${slug(keywords)}-jobs-in-${slug(variant.location)}?k=${query}&l=${location}`;
-    case 'INDEED': return `https://in.indeed.com/jobs?q=${query}&l=${location}&fromage=14`;
-    case 'GOOGLE': return `https://www.google.com/search?q=${encodeURIComponent(`${keywords} jobs ${variant.location}`)}`;
-    case 'COMPANY_CAREERS': return `https://www.google.com/search?q=${encodeURIComponent(`${keywords} ${variant.location} (site:jobs.ashbyhq.com OR site:boards.greenhouse.io OR site:jobs.lever.co)`)}`;
-    case 'ADZUNA': return `https://www.adzuna.in/search?q=${query}&w=${location}`;
+    case 'LINKEDIN': {
+      const params = [
+        `keywords=${encodeURIComponent(variant.keywords)}`,
+        `location=${encodeURIComponent(variant.location)}`,
+        ...(experience ? [`f_E=${encodeURIComponent(experience)}`] : []),
+        ...(variant.locationVariant === 'remote' ? ['f_WT=2'] : []),
+      ].join('&');
+      return `https://www.linkedin.com/jobs/search/?${params}`;
+    }
+    case 'NAUKRI': {
+      const titleSlug = encodeURIComponent(slug([variant.title, ...variant.secondarySkills.slice(0, 2)].join(' ')));
+      const citySlug = encodeURIComponent(slug(variant.locationVariant === 'remote' ? 'remote' : variant.location));
+      const params = `k=${encodeURIComponent(variant.keywords)}&l=${encodeURIComponent(variant.location)}`;
+      return `https://www.naukri.com/${titleSlug}-jobs-in-${citySlug}?${params}`;
+    }
+    case 'INDEED': return `https://in.indeed.com/jobs?q=${keywords}&l=${location}&fromage=14`;
+    case 'GOOGLE': return `https://www.google.com/search?q=${encodeURIComponent(`${variant.keywords} jobs ${variant.location}`)}`;
+    case 'COMPANY_CAREERS': {
+      const sites = ['site:jobs.lever.co', 'site:boards.greenhouse.io', 'site:jobs.ashbyhq.com'].join(' OR ');
+      const companies = INDIA_CAREER_TARGETS.map((target) => `"${target.name}"`).join(' OR ');
+      const query = `${variant.keywords} (${sites}) (${companies}) ${variant.location}`;
+      return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+    }
+    case 'ADZUNA': return `https://www.adzuna.in/search?q=${keywords}&w=${location}`;
   }
 }
 
@@ -112,41 +197,36 @@ function hash(value: unknown) {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-/** Generates bounded, profile-derived queries without putting personal data in URLs. */
-export function generateProfileSearches(profile: ProfileSearchInput): GeneratedSearch[] {
-  const titles = deriveSearchTitles(profile);
+/**
+ * Generates bounded, profile-derived search links. Provider text never enters
+ * these URLs; every user-derived value is encoded by the builders above.
+ */
+export function generateProfileSearches(profile: ProfileSearchInput): GeneratedSearchLink[] {
+  const titles = deriveSearchTitles(profile).slice(0, 2);
   const skills = deriveSearchSkills(profile);
-  const locations = unique([
-    ...(profile.preference?.preferredLocations ?? []),
-    profile.currentLocation,
-    'India',
-    ...(profile.preference?.workModes.includes('REMOTE') ? ['Remote, India'] : []),
-  ]);
+  const secondarySkills = skills.slice(0, 5);
+  const displayPair = skillPairs(skills)[0] ?? skills.slice(0, 2);
+  const locations = locationVariants(profile);
+  const experience = experienceLevel(profile.totalExperienceYears);
+
   const variants: SearchVariant[] = [];
-  const primaryLocation = locations[0] ?? 'India';
-  for (const title of titles) {
-    if (variants.length >= MAX_VARIANTS) break;
-    variants.push({ title, skills: [], location: primaryLocation });
-  }
   for (const location of locations) {
-    if (variants.length >= MAX_VARIANTS) break;
-    const variant = { title: titles[0] ?? 'Software Developer', skills: [], location };
-    if (!variants.some((entry) => entry.title === variant.title && entry.location === variant.location && entry.skills.length === 0)) {
-      variants.push(variant);
-    }
-  }
-  for (const title of titles.slice(0, 3)) {
-    for (const pair of skillPairs(skills)) {
+    for (const title of titles) {
       if (variants.length >= MAX_VARIANTS) break;
-      variants.push({ title, skills: pair, location: locations.find((location) => /^remote/i.test(location)) ?? 'India' });
+      variants.push({
+        title,
+        keywords: [quotedTitleGroup(title), ...secondarySkills].join(' '),
+        secondarySkills,
+        location: location.location,
+        locationVariant: location.locationVariant,
+      });
     }
   }
 
-  const providers: Array<GeneratedSearch['sourceProvider']> = ['ADZUNA', 'LINKEDIN', 'NAUKRI', 'INDEED', 'GOOGLE', 'COMPANY_CAREERS'];
-  return variants.flatMap((variant) => providers.map((sourceProvider) => {
+  return variants.flatMap((variant) => PLATFORMS.map((sourceProvider) => {
     const criteria = {
       jobTitles: [variant.title],
-      technologies: variant.skills,
+      technologies: variant.secondarySkills,
       locations: [variant.location],
       workArrangements: profile.preference?.workModes ?? [],
       employmentTypes: profile.preference?.employmentTypes ?? [],
@@ -154,15 +234,42 @@ export function generateProfileSearches(profile: ProfileSearchInput): GeneratedS
       minimumSalaryLpa: profile.preference?.minimumSalaryLpa ?? profile.expectedCtcLpa,
       maximumSalaryLpa: profile.preference?.maximumSalaryLpa,
     };
-    const query = [variant.title, ...variant.skills].join(' + ');
+    const query = [variant.title, ...displayPair].join(' + ');
     return {
       sourceProvider,
-      mode: sourceProvider === 'ADZUNA' ? 'AUTOMATED' : 'EXTERNAL_LINK',
+      mode: sourceProvider === 'ADZUNA' ? 'AUTOMATED' as const : 'EXTERNAL_LINK' as const,
       criteriaHash: hash({ sourceProvider, criteria }),
       query,
       description: `${query} in ${variant.location}`,
-      searchUrl: url(sourceProvider, variant),
+      searchUrl: buildUrl(sourceProvider, variant, experience),
       criteria,
+      label: `${PLATFORM_LABELS[sourceProvider]} · ${variant.title} · ${variant.location}`,
+      roleVariant: variant.title,
+      locationVariant: variant.locationVariant,
     };
-  }));
+  })).slice(0, MAX_LINKS);
+}
+
+/** Groups generated links by platform → role variant → location variant for display. */
+export function groupProfileSearches(searches: GeneratedSearchLink[]): ProfileSearchLinkGroup[] {
+  const groups = new Map<string, ProfileSearchLinkGroup>();
+  for (const search of searches) {
+    const key = `${search.sourceProvider}\u0000${search.roleVariant}\u0000${search.locationVariant}`;
+    const existing = groups.get(key);
+    if (existing) {
+      existing.links.push(search);
+      continue;
+    }
+    groups.set(key, {
+      platform: PLATFORM_LABELS[search.sourceProvider],
+      roleVariant: search.roleVariant,
+      locationVariant: search.locationVariant,
+      links: [search],
+    });
+  }
+  return [...groups.values()].sort((left, right) => {
+    const byPlatform = PLATFORMS.findIndex((platform) => PLATFORM_LABELS[platform] === left.platform)
+      - PLATFORMS.findIndex((platform) => PLATFORM_LABELS[platform] === right.platform);
+    return byPlatform || left.roleVariant.localeCompare(right.roleVariant) || left.locationVariant.localeCompare(right.locationVariant);
+  });
 }
