@@ -1,0 +1,84 @@
+import { Worker, type Job } from 'bullmq';
+
+import { logger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
+import { redis } from '../lib/redis.js';
+import {
+  closeAutomationQueue,
+  enqueueAutomationWorkflow,
+  getAutomationQueue,
+  type AutomationQueueJobData,
+} from '../queues/automation.queue.js';
+import { AutomationService } from '../modules/automation/automation.service.js';
+
+let worker: Worker<AutomationQueueJobData> | undefined;
+const service = new AutomationService({ enqueueWorkflow: enqueueAutomationWorkflow });
+
+async function handleScheduledTick() {
+  const now = new Date();
+  const due = await prisma.automationSettings.findMany({
+    where: {
+      enabled: true,
+      isPaused: false,
+      OR: [{ nextScheduledAt: null }, { nextScheduledAt: { lte: now } }],
+    },
+  });
+  for (const settings of due) {
+    const key = `scheduled_${settings.candidateProfileId}_${now.toISOString().slice(0, 10)}`;
+    const existing = await prisma.workflowRun.findUnique({ where: { idempotencyKey: key } });
+    if (existing) continue;
+    const run = await prisma.workflowRun.create({
+      data: {
+        candidateProfileId: settings.candidateProfileId,
+        trigger: 'SCHEDULED',
+        mode: settings.mode,
+        status: 'QUEUED',
+        idempotencyKey: key,
+      },
+    });
+    await enqueueAutomationWorkflow(run.id);
+    const next = new Date(now.getTime() + 24 * 60 * 60_000);
+    await prisma.automationSettings.update({
+      where: { id: settings.id },
+      data: { nextScheduledAt: next },
+    });
+  }
+}
+
+export async function startAutomationWorker() {
+  if (worker) return;
+  worker = new Worker<AutomationQueueJobData>(
+    'automation-orchestration',
+    async (job: Job<AutomationQueueJobData>) => {
+      if (job.data.action === 'SCHEDULED_TICK') {
+        return handleScheduledTick();
+      }
+      if (job.data.action === 'RUN_WORKFLOW' && job.data.workflowRunId) {
+        return service.executeRun(job.data.workflowRunId);
+      }
+      throw new Error(`Unsupported automation action: ${String(job.data.action)}`);
+    },
+    { connection: redis, concurrency: 1 },
+  );
+
+  worker.on('failed', (job, error) => {
+    logger.error(
+      { jobId: job?.id, action: job?.data.action, workflowRunId: job?.data.workflowRunId, err: error },
+      'Automation orchestration worker task failed',
+    );
+  });
+
+  await getAutomationQueue().add(
+    'SCHEDULED_TICK',
+    { action: 'SCHEDULED_TICK' },
+    { repeat: { every: 15 * 60_000 }, jobId: 'periodic-automation-tick' },
+  );
+
+  logger.info('Automation orchestration worker started');
+}
+
+export async function stopAutomationWorker() {
+  await worker?.close();
+  worker = undefined;
+  await closeAutomationQueue();
+}
