@@ -107,7 +107,7 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
   }
   if (query.verifiedSince) conditions.push({ lastVerifiedAt: { gte: new Date(query.verifiedSince) } });
 
-  if (query.status === JobStatus.ACTIVE) {
+  if (query.status === JobStatus.ACTIVE && query.profileFilter) {
     const profile = await prisma.candidateProfile.findFirst({
       select: {
         professionalTitle: true,

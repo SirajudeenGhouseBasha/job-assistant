@@ -46,7 +46,7 @@ export const jobSearchCriteriaSchema = z.object({
 export const jobListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  sortBy: z.enum(['firstDiscoveredAt', 'publishedAt', 'title', 'companyName', 'updatedAt', 'relevance']).default('firstDiscoveredAt'),
+  sortBy: z.enum(['firstDiscoveredAt', 'lastVerifiedAt', 'publishedAt', 'title', 'companyName', 'updatedAt', 'relevance']).default('firstDiscoveredAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   status: z.enum(['ACTIVE', 'EXPIRED', 'SAVED', 'IRRELEVANT']).default('ACTIVE'),
   keyword: stringArray.optional(),
@@ -63,6 +63,10 @@ export const jobListQuerySchema = z.object({
   publishedFrom: z.string().datetime().optional(),
   publishedTo: z.string().datetime().optional(),
   verifiedSince: z.string().datetime().optional(),
+  profileFilter: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .default('true'),
 }).strict().refine(
   (query) => query.minimumExperience == null || query.maximumExperience == null || query.minimumExperience <= query.maximumExperience,
   { message: 'Minimum experience cannot exceed maximum experience.', path: ['minimumExperience'] },
