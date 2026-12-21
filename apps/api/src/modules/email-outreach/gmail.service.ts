@@ -232,6 +232,51 @@ export class GmailService {
     return body.messages ?? [];
   }
 
+  async listRecentThreadIds(candidateProfileId: string, maxResults = 30, query = 'in:anywhere newer_than:60d') {
+    const token = await this.validAccessToken(candidateProfileId);
+    const url = new URL('https://gmail.googleapis.com/gmail/v1/users/me/threads');
+    url.searchParams.set('maxResults', String(Math.min(Math.max(maxResults, 1), 100)));
+    if (query) url.searchParams.set('q', query);
+    const response = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+    const body = (await response.json().catch(() => ({}))) as {
+      threads?: Array<{ id?: string }>;
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      throw new AppError(502, body.error?.message ?? 'Could not list Gmail threads.');
+    }
+    return (body.threads ?? []).map((item) => item.id).filter((id): id is string => Boolean(id));
+  }
+
+  async getThreadFull(candidateProfileId: string, threadId: string) {
+    const token = await this.validAccessToken(candidateProfileId);
+    const response = await fetch(
+      `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(20_000) },
+    );
+    const body = (await response.json().catch(() => ({}))) as {
+      id?: string;
+      messages?: Array<{
+        id?: string;
+        threadId?: string;
+        internalDate?: string;
+        snippet?: string;
+        payload?: { headers?: Array<{ name?: string; value?: string }> };
+      }>;
+      error?: { message?: string };
+    };
+    if (!response.ok) {
+      throw new AppError(502, body.error?.message ?? 'Could not retrieve Gmail thread details.');
+    }
+    return {
+      id: body.id ?? threadId,
+      messages: body.messages ?? [],
+    };
+  }
+
   private async validAccessToken(candidateProfileId: string) {
     const account = await prisma.gmailAccount.findUnique({ where: { candidateProfileId } });
     if (!account || account.status !== 'CONNECTED')

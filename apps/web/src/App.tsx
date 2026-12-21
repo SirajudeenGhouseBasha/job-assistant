@@ -6,6 +6,7 @@ import {
   ClipboardCheck,
   FileText,
   GraduationCap,
+  Kanban,
   LayoutDashboard,
   LoaderCircle,
   Mail,
@@ -26,6 +27,7 @@ import { CompanyIntelligenceDashboard } from './CompanyIntelligenceDashboard';
 import { EmailOutreachDashboard } from './EmailOutreachDashboard';
 import { GmailIntegrationSettings } from './GmailIntegrationSettings';
 import { JobApplicationsDashboard } from './JobApplicationsDashboard';
+import { ApplicationTrackerDashboard } from './ApplicationTrackerDashboard';
 
 declare namespace JSX {
   type Element = ReactNode;
@@ -45,6 +47,7 @@ type Tab =
   | 'companies'
   | 'outreach'
   | 'applications'
+  | 'tracker'
   | 'integrations';
 type Profile = Record<string, any> & {
   educations?: any[];
@@ -80,6 +83,7 @@ const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = 
   { label: 'Company Intelligence', tab: 'companies', icon: Building2 },
   { label: 'Email Outreach', tab: 'outreach', icon: Mail },
   { label: 'Job Applications', tab: 'applications', icon: ClipboardCheck },
+  { label: 'Application Tracker', tab: 'tracker', icon: Kanban },
   { label: 'Email integrations', tab: 'integrations', icon: Settings },
 ];
 
@@ -170,6 +174,7 @@ function Page({
   if (tab === 'companies') return <CompanyIntelligenceDashboard />;
   if (tab === 'outreach') return <EmailOutreachDashboard />;
   if (tab === 'applications') return <JobApplicationsDashboard />;
+  if (tab === 'tracker') return <ApplicationTrackerDashboard />;
   if (tab === 'integrations') return <GmailIntegrationSettings />;
   return <Resumes profile={profile} invalidate={invalidate} />;
 }
