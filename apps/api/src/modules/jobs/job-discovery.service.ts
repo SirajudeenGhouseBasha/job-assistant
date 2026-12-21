@@ -245,9 +245,9 @@ function candidateCriteria(profile: CandidateSearchData): JobSearchCriteria {
     }));
   return {
     jobTitles,
-    // Skills are used as a soft relevance signal only when no title signal exists; title+skill AND matching
-    // is too strict for board feeds where descriptions vary.
-    technologies: jobTitles.length > 0 ? [] : skills,
+    // Skills remain a search signal even when titles are present. Facet matching is OR within
+    // technologies, so a listing needs at least one saved/approved skill phrase, not all of them.
+    technologies: skills,
     locations: preference?.preferredLocations.length
       ? preference.preferredLocations
       : profile.currentLocation

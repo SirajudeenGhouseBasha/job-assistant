@@ -1,41 +1,49 @@
 # AI Job Hunter
 
-Approval-first job hunting assistant. Implemented: Candidate Profile, Resume Management, public-board Job Discovery, profile-based Job Matching, and Company Intelligence. Not implemented: job applications, browser automation, and email.
+Approval-first job hunting assistant. Implemented: Candidate Profile, Resume Management, public-board Job Discovery, profile-based Job Matching, Company Intelligence, Gmail outreach, and guarded browser-assisted applications.
 
 ## Run locally (after cloning)
 
 ### Prerequisites
+
 - Node.js 22+
 - pnpm 10
 - Docker Desktop (for PostgreSQL and Redis)
 
 ### 1. Install
+
 ```powershell
 corepack enable
 pnpm install
 ```
 
 ### 2. Create `.env`
+
 ```powershell
 Copy-Item .env.example .env
 ```
+
 Check these values in `.env`:
+
 - `DATABASE_URL`, `REDIS_URL`, `API_PORT`, `WEB_ORIGIN` are required.
 - `WEB_ORIGIN` must match the exact dashboard URL(s), comma-separated. Example: `http://localhost:5173,http://127.0.0.1:5173` (`localhost` and `127.0.0.1` are different origins).
 - If port `5432` is busy, set the same unused port in both `POSTGRES_PORT` and `DATABASE_URL`.
 
 ### 3. Start PostgreSQL and Redis
+
 ```powershell
 docker compose up -d
 ```
 
 ### 4. Set up the database
+
 ```powershell
 pnpm db:generate
 pnpm db:deploy
 ```
 
 ### 5. Start the app
+
 ```powershell
 pnpm dev
 ```
@@ -63,6 +71,7 @@ After pulling schema/migration changes, run `pnpm db:generate` and `pnpm db:depl
 - Root `.env` is used by the API and Prisma scripts.
 - Job matching works without AI keys. Optional AI matching uses `JOB_MATCH_AI_BASE_URL`, `JOB_MATCH_AI_API_KEY`, and `JOB_MATCH_AI_MODEL` (OpenAI-compatible chat completions). See [docs/job-matching.md](docs/job-matching.md).
 - `RESUME_STORAGE_DIRECTORY` is a local private directory (git-ignored).
+- Email outreach uses Gmail OAuth, encrypted local token storage, and the optional OpenAI-compatible provider already configured for matching. See [Phase 7](docs/phase-7-outreach-and-automation.md).
 
 ## Job discovery (optional)
 
@@ -121,6 +130,6 @@ docs/                  Architecture and module docs
 
 See [docs/architecture.md](docs/architecture.md).
 
-## Future phases
+## Phase 7: outreach and browser-assisted applications
 
-Phase 7 has not started and must wait for Phase 6 review and approval. Job submissions, resume customization, browser automation, and outbound email also remain out of scope.
+Phase 7 is approval-first: the candidate must approve the exact email recipient, body, subject, and attachments before sending. Browser workflows require a host allowlist and an approval of the currently captured form before the submit control is clicked. Login and CAPTCHA challenges are completed by the candidate in a visible browser; the app does not bypass them. See [the configuration and workflow guide](docs/phase-7-outreach-and-automation.md).

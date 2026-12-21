@@ -137,6 +137,290 @@ enum ApplicationChannelType {
   NONE
 }
 
+enum GmailAccountStatus {
+  CONNECTED
+  REAUTH_REQUIRED
+  REVOKED
+  DISCONNECTED
+}
+
+enum OutreachEmailType {
+  JOB_APPLICATION
+  RECRUITER_OUTREACH
+  HIRING_MANAGER_OUTREACH
+  FOLLOW_UP
+}
+
+enum OutreachEmailStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum EmailAttachmentType {
+  RESUME
+}
+
+enum ApplicationAutomationStatus {
+  DRAFT
+  LOGIN_REQUIRED
+  AWAITING_APPROVAL
+  APPROVED
+  RUNNING
+  SUBMITTED
+  FAILED
+  CANCELLED
+}
+
+enum JobApplicationStatus {
+  DISCOVERED
+  READY_TO_APPLY
+  PREPARING
+  FORM_FILLED
+  AWAITING_REVIEW
+  APPROVED
+  SUBMITTING
+  SUBMITTED
+  SUBMISSION_UNCERTAIN
+  FAILED
+  REQUIRES_MANUAL_ACTION
+  REJECTED
+  CANCELLED
+}
+
+enum ApplicationPlatform {
+  GREENHOUSE
+  LEVER
+  ASHBY
+  GENERIC
+  UNSUPPORTED
+}
+
+enum ApplicationPlatformSupport {
+  SUPPORTED
+  PARTIALLY_SUPPORTED
+  UNSUPPORTED
+}
+
+enum ApplicationFieldSemantic {
+  FIRST_NAME
+  LAST_NAME
+  FULL_NAME
+  EMAIL
+  PHONE
+  CURRENT_LOCATION
+  LINKEDIN_URL
+  PORTFOLIO_URL
+  GITHUB_URL
+  CURRENT_COMPANY
+  CURRENT_DESIGNATION
+  YEARS_OF_EXPERIENCE
+  EDUCATION
+  SKILLS
+  RESUME_UPLOAD
+  COVER_LETTER_UPLOAD
+  COVER_LETTER_TEXT
+  NOTICE_PERIOD
+  SALARY_EXPECTATION
+  WORK_AUTHORIZATION
+  SPONSORSHIP
+  CONSENT_DECLARATION
+  ADDITIONAL_QUESTION
+  UNKNOWN
+}
+
+enum ApplicationAnswerSource {
+  PROFILE
+  RESUME
+  AI_SUGGESTED
+  USER_INPUT
+  UNANSWERED
+}
+
+enum ApplicationDocumentType {
+  RESUME
+  COVER_LETTER
+  SCREENSHOT
+  OTHER
+}
+
+enum ApplicationDocumentStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  UPLOADED
+  REJECTED
+}
+
+enum ApplicationExecutionStatus {
+  QUEUED
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum ApplicationChallengeType {
+  NONE
+  CAPTCHA
+  OTP
+  MFA
+  LOGIN
+  ANTI_BOT
+  PAYWALL
+  ACCESS_RESTRICTED
+}
+
+enum ApplicationEventType {
+  CREATED
+  STATUS_CHANGED
+  URL_VALIDATED
+  FORM_ANALYZED
+  FIELDS_MAPPED
+  FORM_FILLED
+  RESUME_SELECTED
+  RESUME_UPLOADED
+  COVER_LETTER_GENERATED
+  COVER_LETTER_APPROVED
+  ANSWER_UPDATED
+  CHALLENGE_DETECTED
+  MANUAL_ACTION_RESUMED
+  APPROVAL_GRANTED
+  APPROVAL_REVOKED
+  SUBMISSION_STARTED
+  SUBMISSION_CONFIRMED
+  SUBMISSION_UNCERTAIN
+  SUBMISSION_FAILED
+  SCREENSHOT_CAPTURED
+  CANCELLED
+  REJECTED
+  ERROR
+}
+
+enum PipelineStatus {
+  INTERESTED
+  READY_TO_APPLY
+  PREPARING_APPLICATION
+  AWAITING_APPROVAL
+  SUBMITTED
+  APPLICATION_VIEWED
+  RECRUITER_CONTACTED
+  RECRUITER_REPLIED
+  ASSESSMENT
+  INTERVIEW_SCHEDULED
+  INTERVIEW_COMPLETED
+  OFFER_RECEIVED
+  REJECTED
+  WITHDRAWN
+  NO_RESPONSE
+  CLOSED
+}
+
+enum StatusChangeSource {
+  MANUAL
+  GMAIL_SYNC
+  AUTOMATION_EVENT
+  INTERVIEW_EVENT
+  SYSTEM
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum MessageClassification {
+  POSITIVE_RESPONSE
+  INTERVIEW_INVITATION
+  ASSESSMENT_INVITATION
+  REQUEST_FOR_INFO
+  REJECTION
+  FOLLOW_UP_REQUIRED
+  OUT_OF_OFFICE
+  UNRELATED
+  UNKNOWN
+}
+
+enum ConversationMatchStatus {
+  MATCHED
+  UNMATCHED
+  IGNORED
+}
+
+enum InterviewStage {
+  RECRUITER_SCREENING
+  TECHNICAL_INTERVIEW
+  CODING_ASSESSMENT
+  TECHNICAL_ROUND
+  MANAGERIAL_ROUND
+  HR_ROUND
+  FINAL_INTERVIEW
+}
+
+enum InterviewOutcome {
+  PENDING
+  PASSED
+  FAILED
+  RESCHEDULED
+  CANCELLED
+  NO_SHOW
+}
+
+enum FollowUpStatus {
+  PENDING
+  DUE
+  COMPLETED
+  CANCELLED
+  STOPPED_BY_REPLY
+}
+
+enum NotificationType {
+  RECRUITER_REPLY
+  INTERVIEW_INVITATION
+  UPCOMING_INTERVIEW
+  UPCOMING_FOLLOW_UP
+  ASSESSMENT_DEADLINE
+  STATUS_CHANGE
+  SYNC_FAILURE
+}
+
+enum AutomationMode {
+  RESEARCH_ONLY
+  PREPARE_APPLICATIONS
+  SUPERVISED_AUTOMATION
+  LIMITED_TRUSTED_AUTOMATION
+}
+
+enum WorkflowRunStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  PARTIALLY_COMPLETED
+  FAILED
+  AWAITING_APPROVAL
+  REQUIRES_MANUAL_ACTION
+  CANCELLED
+}
+
+enum JobPriorityTier {
+  HIGH_PRIORITY
+  WORTH_APPLYING
+  NEEDS_RESEARCH
+  MISSING_INFO
+  SKIP
+}
+
+enum ReportPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
 model CandidateProfile {
   id                   String               @id @default(cuid())
   fullName             String?
@@ -163,6 +447,21 @@ model CandidateProfile {
   resumes              Resume[]
   jobMatchEvaluations  JobMatchEvaluation[]
   jobSearches          JobSearch[]
+  gmailAccount         GmailAccount?
+  emailCampaigns       EmailCampaign[]
+  outreachEmails       OutreachEmail[]
+  applicationWorkflows ApplicationWorkflow[]
+  jobApplications      JobApplication[]
+  recruiterConversations RecruiterConversation[]
+  interviews           Interview[]
+  followUpReminders    FollowUpReminder[]
+  applicationNotes     ApplicationNote[]
+  applicationAttachments ApplicationAttachment[]
+  notifications        Notification[]
+  automationSettings   AutomationSettings?
+  workflowRuns         WorkflowRun[]
+  automationReports    AutomationReport[]
+  aiUsageLogs          AiUsageLog[]
 }
 
 model JobSource {
@@ -224,6 +523,9 @@ model Job {
   matchEvaluations        JobMatchEvaluation[]
   recruiterContacts       RecruiterContact[]
   applicationChannels     ApplicationChannel[]
+  outreachEmails          OutreachEmail[]
+  applicationWorkflows    ApplicationWorkflow[]
+  jobApplications         JobApplication[]
   createdAt               DateTime             @default(now())
   updatedAt               DateTime             @updatedAt
 
@@ -258,6 +560,9 @@ model Company {
   researches             CompanyResearch[]
   contacts               RecruiterContact[]
   applicationChannels    ApplicationChannel[]
+  outreachEmails         OutreachEmail[]
+  applicationWorkflows   ApplicationWorkflow[]
+  jobApplications        JobApplication[]
   researchJobs           ResearchJob[]
 
   @@index([researchStatus, lastResearchedAt])
@@ -298,6 +603,7 @@ model RecruiterContact {
   job                Job?                      @relation(fields: [jobId], references: [id], onDelete: SetNull)
   sources            ContactSource[]
   channels           ApplicationChannel[]
+  outreachEmails     OutreachEmail[]
 
   @@unique([companyId, identityKey])
   @@index([companyId, isIrrelevant, discoveredAt])
@@ -492,13 +798,650 @@ model Resume {
   category           ResumeCategory    @default(GENERAL)
   isActive           Boolean           @default(true)
   isDefault          Boolean           @default(false)
+  isApprovedForOutreach Boolean        @default(false)
   uploadedAt         DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
   candidateProfile   CandidateProfile  @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
   extraction         ResumeExtraction?
+  emailAttachments   EmailAttachment[]
+  selectedForApps    JobApplication[]     @relation("SelectedResume")
+  applicationDocs    ApplicationDocument[]
 
   @@index([candidateProfileId, uploadedAt])
   @@index([candidateProfileId, isDefault])
+}
+
+model GmailAccount {
+  id                    String             @id @default(cuid())
+  candidateProfileId    String             @unique
+  email                 String
+  encryptedAccessToken  String             @db.Text
+  encryptedRefreshToken String?            @db.Text
+  accessTokenExpiresAt  DateTime?
+  scopes                String[]           @default([])
+  status                GmailAccountStatus @default(CONNECTED)
+  lastError             String?            @db.Text
+  lastSyncedAt          DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  candidateProfile      CandidateProfile   @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([status, updatedAt])
+}
+
+model EmailCampaign {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  name               String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  emails             OutreachEmail[]
+
+  @@index([candidateProfileId, createdAt])
+}
+
+model OutreachEmail {
+  id                    String              @id @default(cuid())
+  candidateProfileId    String
+  campaignId            String?
+  jobId                 String
+  companyId             String?
+  recruiterContactId    String?
+  recipient             String
+  recipientSourceUrl    String?
+  recipientVerified     Boolean             @default(false)
+  subject               String
+  body                  String              @db.Text
+  emailType             OutreachEmailType
+  status                OutreachEmailStatus @default(DRAFT)
+  contentVersion        Int                 @default(1)
+  gmailMessageId        String?             @unique
+  gmailThreadId         String?
+  sentAt                DateTime?
+  failedAt              DateTime?
+  failureReason         String?             @db.Text
+  replyReceivedAt       DateTime?
+  conversationClosedAt  DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  candidateProfile      CandidateProfile    @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  campaign              EmailCampaign?      @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  job                   Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company               Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  recruiterContact      RecruiterContact?   @relation(fields: [recruiterContactId], references: [id], onDelete: SetNull)
+  attachments           EmailAttachment[]
+  approvals             EmailApproval[]
+  followUps             EmailFollowUp[]
+  sendAttempts          EmailSendAttempt[]
+  recruiterConversations RecruiterConversation[]
+  followUpReminders     FollowUpReminder[]
+
+  @@index([candidateProfileId, status, createdAt])
+  @@index([jobId, recipient, status])
+  @@index([gmailThreadId])
+}
+
+model EmailAttachment {
+  id              String              @id @default(cuid())
+  outreachEmailId String
+  resumeId        String
+  type            EmailAttachmentType @default(RESUME)
+  filename        String
+  mimeType        String
+  sizeBytes       Int
+  createdAt       DateTime            @default(now())
+  outreachEmail   OutreachEmail       @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+  resume          Resume              @relation(fields: [resumeId], references: [id], onDelete: Restrict)
+
+  @@unique([outreachEmailId, resumeId])
+}
+
+model EmailApproval {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  contentHash     String
+  approvedAt      DateTime      @default(now())
+  revokedAt       DateTime?
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@index([outreachEmailId, approvedAt])
+}
+
+model EmailFollowUp {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  sequence         Int
+  scheduledFor     DateTime
+  createdAt        DateTime      @default(now())
+  cancelledAt      DateTime?
+  generatedEmailId String?
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@unique([outreachEmailId, sequence])
+  @@index([scheduledFor, cancelledAt])
+}
+
+model EmailSendAttempt {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  attemptedAt     DateTime      @default(now())
+  completedAt     DateTime?
+  success         Boolean?
+  providerMessageId String?
+  error           String?       @db.Text
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@index([outreachEmailId, attemptedAt])
+}
+
+model ApplicationWorkflow {
+  id                 String                      @id @default(cuid())
+  candidateProfileId String
+  jobId              String
+  companyId          String?
+  targetUrl          String
+  targetHost         String
+  status             ApplicationAutomationStatus @default(DRAFT)
+  formSnapshot       Json?
+  approvalHash       String?
+  submittedAt        DateTime?
+  failureReason      String?                     @db.Text
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+  candidateProfile   CandidateProfile            @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  job                Job                         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company            Company?                    @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([candidateProfileId, status, createdAt])
+  @@index([jobId, targetHost])
+}
+
+model JobApplication {
+  id                     String                     @id @default(cuid())
+  candidateProfileId     String
+  jobId                  String
+  companyId              String?
+  applicationUrl         String
+  targetHost             String
+  platform               ApplicationPlatform        @default(GENERIC)
+  platformSupport        ApplicationPlatformSupport @default(PARTIALLY_SUPPORTED)
+  status                 JobApplicationStatus       @default(DISCOVERED)
+  pipelineStatus         PipelineStatus             @default(INTERESTED)
+  selectedResumeId       String?
+  coverLetterDocumentId  String?
+  currentStep            String?
+  challengeType          ApplicationChallengeType   @default(NONE)
+  challengeDetails       String?                    @db.Text
+  validationWarnings     String[]                   @default([])
+  confirmationId         String?
+  confirmationText       String?                    @db.Text
+  confirmationEvidence   Json?
+  approvalHash           String?
+  approvedAt             DateTime?
+  submittedAt            DateTime?
+  applicationViewedAt    DateTime?
+  applicationViewedEvidence String?                 @db.Text
+  lastContactedAt        DateTime?
+  lastRecruiterReplyAt   DateTime?
+  nextFollowUpAt         DateTime?
+  followUpCount          Int                        @default(0)
+  assessmentDeadlineAt   DateTime?
+  failedAt               DateTime?
+  failureReason          String?                    @db.Text
+  rejectedAt             DateTime?
+  cancelledAt            DateTime?
+  createdAt              DateTime                   @default(now())
+  updatedAt              DateTime                   @updatedAt
+  candidateProfile       CandidateProfile           @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  job                    Job                        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company                Company?                   @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  selectedResume         Resume?                    @relation("SelectedResume", fields: [selectedResumeId], references: [id], onDelete: SetNull)
+  forms                  ApplicationForm[]
+  fields                 ApplicationField[]
+  answers                ApplicationAnswer[]
+  documents              ApplicationDocument[]
+  executions             ApplicationExecution[]
+  approvals              ApplicationApproval[]
+  events                 ApplicationEvent[]
+  statusHistory          ApplicationStatusHistory[]
+  conversations          RecruiterConversation[]
+  messages               RecruiterMessage[]
+  interviews             Interview[]
+  followUpReminders      FollowUpReminder[]
+  notes                  ApplicationNote[]
+  attachments            ApplicationAttachment[]
+  notifications          Notification[]
+
+  @@unique([candidateProfileId, jobId])
+  @@index([candidateProfileId, status, updatedAt])
+  @@index([candidateProfileId, pipelineStatus, updatedAt])
+  @@index([candidateProfileId, nextFollowUpAt])
+  @@index([platform, status])
+  @@index([targetHost])
+}
+
+model ApplicationForm {
+  id                String              @id @default(cuid())
+  applicationId     String
+  url               String
+  pageTitle         String?
+  stepIndex         Int                 @default(0)
+  totalSteps        Int?
+  platform          ApplicationPlatform @default(GENERIC)
+  submitButtonLabel String?
+  hasFileUpload     Boolean             @default(false)
+  rawStructure      Json?
+  analyzedAt        DateTime            @default(now())
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  application       JobApplication      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  fields            ApplicationField[]
+
+  @@unique([applicationId, stepIndex])
+  @@index([applicationId, analyzedAt])
+}
+
+model ApplicationField {
+  id                String                   @id @default(cuid())
+  applicationId     String
+  formId            String
+  fieldKey          String
+  selector          String
+  label             String
+  htmlName          String?
+  htmlId            String?
+  inputType         String
+  required          Boolean                  @default(false)
+  options           Json?
+  semanticType      ApplicationFieldSemantic @default(UNKNOWN)
+  isSensitive       Boolean                  @default(false)
+  placeholder       String?
+  maxLength         Int?
+  stepIndex         Int                      @default(0)
+  sortOrder         Int                      @default(0)
+  validationMessage String?                  @db.Text
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  application       JobApplication           @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  form              ApplicationForm          @relation(fields: [formId], references: [id], onDelete: Cascade)
+  answer            ApplicationAnswer?
+
+  @@unique([formId, fieldKey])
+  @@index([applicationId, stepIndex, sortOrder])
+  @@index([applicationId, semanticType])
+}
+
+model ApplicationAnswer {
+  id            String                  @id @default(cuid())
+  applicationId String
+  fieldId       String                  @unique
+  proposedValue String?                 @db.Text
+  finalValue    String?                 @db.Text
+  source        ApplicationAnswerSource @default(UNANSWERED)
+  confidence    Float                   @default(0)
+  needsReview   Boolean                 @default(true)
+  reviewReason  String?                 @db.Text
+  isFilled      Boolean                 @default(false)
+  filledAt      DateTime?
+  fillError     String?                 @db.Text
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+  application   JobApplication          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  field         ApplicationField        @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, needsReview])
+}
+
+model ApplicationDocument {
+  id              String                    @id @default(cuid())
+  applicationId   String
+  resumeId        String?
+  type            ApplicationDocumentType
+  status          ApplicationDocumentStatus @default(DRAFT)
+  filename        String
+  mimeType        String
+  sizeBytes       Int                       @default(0)
+  sha256          String?
+  storageKey      String?
+  contentText     String?                   @db.Text
+  approvedAt      DateTime?
+  uploadedAt      DateTime?
+  uploadConfirmed Boolean                   @default(false)
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+  application     JobApplication            @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  resume          Resume?                   @relation(fields: [resumeId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, type, status])
+  @@index([resumeId])
+}
+
+model ApplicationExecution {
+  id            String                     @id @default(cuid())
+  applicationId String
+  action        String
+  status        ApplicationExecutionStatus @default(QUEUED)
+  currentStep   String?
+  attemptNumber Int                        @default(1)
+  workerJobId   String?
+  challengeType ApplicationChallengeType   @default(NONE)
+  error         String?                    @db.Text
+  logs          Json?
+  screenshots   Json?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  createdAt     DateTime                   @default(now())
+  updatedAt     DateTime                   @updatedAt
+  application   JobApplication             @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+  @@index([status, createdAt])
+}
+
+model ApplicationApproval {
+  id            String         @id @default(cuid())
+  applicationId String
+  contentHash   String
+  snapshot      Json
+  approvedAt    DateTime       @default(now())
+  revokedAt     DateTime?
+  revokedReason String?
+  application   JobApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, approvedAt])
+}
+
+model ApplicationEvent {
+  id            String               @id @default(cuid())
+  applicationId String
+  eventType     ApplicationEventType
+  actor         String               @default("SYSTEM")
+  message       String               @db.Text
+  metadata      Json?
+  createdAt     DateTime             @default(now())
+  application   JobApplication       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+  @@index([eventType, createdAt])
+}
+
+model ApplicationStatusHistory {
+  id            String             @id @default(cuid())
+  applicationId String
+  fromStatus    PipelineStatus?
+  toStatus      PipelineStatus
+  source        StatusChangeSource @default(MANUAL)
+  reason        String?            @db.Text
+  evidence      String?            @db.Text
+  createdAt     DateTime           @default(now())
+  application   JobApplication     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+  @@index([toStatus, createdAt])
+}
+
+model RecruiterConversation {
+  id                   String                  @id @default(cuid())
+  candidateProfileId   String
+  applicationId        String?
+  outreachEmailId      String?
+  gmailThreadId        String                  @unique
+  subject              String
+  participantEmail     String
+  matchStatus          ConversationMatchStatus @default(UNMATCHED)
+  matchConfidence      Float                   @default(0)
+  matchReason          String?                 @db.Text
+  latestClassification MessageClassification?
+  hasUnreadReply       Boolean                 @default(false)
+  lastMessageAt        DateTime?
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+  candidateProfile     CandidateProfile        @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  application          JobApplication?         @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  outreachEmail        OutreachEmail?          @relation(fields: [outreachEmailId], references: [id], onDelete: SetNull)
+  messages             RecruiterMessage[]
+
+  @@index([candidateProfileId, matchStatus, lastMessageAt])
+  @@index([applicationId, lastMessageAt])
+  @@index([participantEmail])
+}
+
+model RecruiterMessage {
+  id                       String                @id @default(cuid())
+  conversationId           String
+  applicationId            String?
+  gmailMessageId           String                @unique
+  direction                MessageDirection
+  sender                   String
+  recipient                String?
+  subject                  String
+  snippet                  String?               @db.Text
+  bodyPreview              String?               @db.Text
+  sentAt                   DateTime
+  classification           MessageClassification @default(UNKNOWN)
+  classificationConfidence Float                 @default(0)
+  classificationReason     String?               @db.Text
+  classifiedBy             String                @default("rule-based")
+  isMatched                Boolean               @default(false)
+  createdAt                DateTime              @default(now())
+  conversation             RecruiterConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  application              JobApplication?       @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  @@index([conversationId, sentAt])
+  @@index([applicationId, sentAt])
+  @@index([classification, sentAt])
+}
+
+model Interview {
+  id                 String           @id @default(cuid())
+  applicationId      String
+  candidateProfileId String
+  title              String
+  notes              String?          @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  application        JobApplication   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  rounds             InterviewRound[]
+
+  @@index([applicationId, createdAt])
+  @@index([candidateProfileId, updatedAt])
+}
+
+model InterviewRound {
+  id                 String           @id @default(cuid())
+  interviewId        String
+  roundNumber        Int              @default(1)
+  stage              InterviewStage
+  interviewType      String           @default("VIDEO")
+  scheduledDate      String
+  scheduledTime      String?
+  timezone           String           @default("UTC")
+  scheduledAtUtc     DateTime?
+  platformOrLocation String?
+  interviewerDetails String?          @db.Text
+  meetingLink        String?
+  preparationNotes   String?          @db.Text
+  outcome            InterviewOutcome @default(PENDING)
+  outcomeNotes       String?          @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  interview          Interview        @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  @@unique([interviewId, roundNumber])
+  @@index([scheduledAtUtc, outcome])
+}
+
+model FollowUpReminder {
+  id                 String           @id @default(cuid())
+  applicationId      String
+  candidateProfileId String
+  outreachEmailId    String?
+  dueAt              DateTime
+  status             FollowUpStatus   @default(PENDING)
+  note               String?          @db.Text
+  draftSubject       String?
+  draftBody          String?          @db.Text
+  completedAt        DateTime?
+  stoppedReason      String?          @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  application        JobApplication   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  outreachEmail      OutreachEmail?   @relation(fields: [outreachEmailId], references: [id], onDelete: SetNull)
+
+  @@index([candidateProfileId, status, dueAt])
+  @@index([applicationId, status])
+}
+
+model ApplicationNote {
+  id                 String           @id @default(cuid())
+  applicationId      String
+  candidateProfileId String
+  content            String           @db.Text
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  application        JobApplication   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+model ApplicationAttachment {
+  id                 String           @id @default(cuid())
+  applicationId      String
+  candidateProfileId String
+  filename           String
+  mimeType           String
+  sizeBytes          Int              @default(0)
+  storageKey         String?
+  description        String?
+  createdAt          DateTime         @default(now())
+  application        JobApplication   @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, createdAt])
+}
+
+model Notification {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  applicationId      String?
+  type               NotificationType
+  title              String
+  message            String           @db.Text
+  dedupeKey          String           @unique
+  isRead             Boolean          @default(false)
+  readAt             DateTime?
+  metadata           Json?
+  createdAt          DateTime         @default(now())
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  application        JobApplication?  @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  @@index([candidateProfileId, isRead, createdAt])
+  @@index([applicationId, createdAt])
+}
+
+model AutomationSettings {
+  id                         String           @id @default(cuid())
+  candidateProfileId         String           @unique
+  enabled                    Boolean          @default(false)
+  isPaused                   Boolean          @default(false)
+  mode                       AutomationMode   @default(RESEARCH_ONLY)
+  discoveryTime              String           @default("09:00")
+  timezone                   String           @default("UTC")
+  frequency                  String           @default("DAILY")
+  targetCompanies            String[]         @default([])
+  preferredJobTitles         String[]         @default([])
+  preferredLocations         String[]         @default([])
+  workModes                  WorkMode[]       @default([])
+  minimumMatchScore          Int              @default(60)
+  minimumSalaryLpa           Decimal?         @db.Decimal(8, 2)
+  minimumExperienceYears     Decimal?         @db.Decimal(4, 2)
+  maximumExperienceYears     Decimal?         @db.Decimal(4, 2)
+  enabledSources             String[]         @default(["GREENHOUSE", "LEVER", "ASHBY"])
+  maxJobsPerDay              Int              @default(50)
+  dailyAiRequestLimit        Int              @default(100)
+  dailyResearchLimit         Int              @default(20)
+  dailyPreparationLimit      Int              @default(15)
+  browserConcurrency         Int              @default(1)
+  emailNotificationsEnabled  Boolean          @default(false)
+  inAppNotificationsEnabled  Boolean          @default(true)
+  followUpReminderDays       Int              @default(4)
+  autoDiscoveryAllowed       Boolean          @default(true)
+  autoEvaluateAllowed        Boolean          @default(true)
+  autoPrepareResumeAllowed   Boolean          @default(false)
+  autoDraftOutreachAllowed   Boolean          @default(false)
+  autoGmailSyncAllowed       Boolean          @default(true)
+  autoUpdateTrackingAllowed  Boolean          @default(true)
+  lastRunAt                  DateTime?
+  nextScheduledAt            DateTime?
+  createdAt                  DateTime         @default(now())
+  updatedAt                  DateTime         @updatedAt
+  candidateProfile           CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+}
+
+model WorkflowRun {
+  id                 String            @id @default(cuid())
+  candidateProfileId String
+  trigger            String            @default("MANUAL")
+  mode               AutomationMode
+  status             WorkflowRunStatus @default(QUEUED)
+  idempotencyKey     String?           @unique
+  workerJobId        String?
+  jobsDiscovered     Int               @default(0)
+  jobsEvaluated      Int               @default(0)
+  jobsPrioritized    Int               @default(0)
+  companiesQueued    Int               @default(0)
+  applicationsQueued Int               @default(0)
+  emailsDrafted      Int               @default(0)
+  notificationsSent  Int               @default(0)
+  retryCount         Int               @default(0)
+  stages             Json?
+  stats              Json?
+  error              String?           @db.Text
+  logs               Json?
+  startedAt          DateTime?
+  completedAt        DateTime?
+  durationMs         Int?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  candidateProfile   CandidateProfile  @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([candidateProfileId, status, createdAt])
+  @@index([status, updatedAt])
+}
+
+model AutomationReport {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  period             ReportPeriod
+  periodKey          String
+  periodStart        DateTime
+  periodEnd          DateTime
+  summary            Json
+  generatedAt        DateTime         @default(now())
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([candidateProfileId, period, periodKey])
+  @@index([candidateProfileId, period, periodStart])
+}
+
+model AiUsageLog {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  dateKey            String
+  module             String
+  model              String
+  promptTokens       Int              @default(0)
+  completionTokens   Int              @default(0)
+  estimatedCostUsd   Decimal          @default(0) @db.Decimal(10, 6)
+  createdAt          DateTime         @default(now())
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([candidateProfileId, dateKey])
+  @@index([module, dateKey])
 }
 
 model ResumeExtraction {

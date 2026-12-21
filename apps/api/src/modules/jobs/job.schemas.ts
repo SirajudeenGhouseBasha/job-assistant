@@ -16,6 +16,11 @@ const stringArray = z.preprocess(
   z.array(z.string().trim().min(1).max(120)).max(30),
 );
 
+export const jobIdSchema = z.preprocess(
+  (value) => typeof value === 'string' ? value.trim() : value,
+  z.string().min(1).max(64),
+);
+
 export const jobSearchCriteriaSchema = z.object({
   keywords: stringArray.optional(),
   jobTitles: stringArray.optional(),
@@ -41,7 +46,7 @@ export const jobSearchCriteriaSchema = z.object({
 export const jobListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
-  sortBy: z.enum(['firstDiscoveredAt', 'publishedAt', 'title', 'companyName', 'updatedAt']).default('firstDiscoveredAt'),
+  sortBy: z.enum(['firstDiscoveredAt', 'publishedAt', 'title', 'companyName', 'updatedAt', 'relevance']).default('firstDiscoveredAt'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
   status: z.enum(['ACTIVE', 'EXPIRED', 'SAVED', 'IRRELEVANT']).default('ACTIVE'),
   keyword: stringArray.optional(),

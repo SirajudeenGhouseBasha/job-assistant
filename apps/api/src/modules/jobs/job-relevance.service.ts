@@ -1,0 +1,59 @@
+import { Prisma } from '@prisma/client';
+import type { z } from 'zod';
+
+import { prisma } from '../../lib/prisma.js';
+import { scoreListing, type RelevanceProfile } from './job-relevance.js';
+import type { jobListQuerySchema } from './job.schemas.js';
+
+type JobListQuery = z.infer<typeof jobListQuerySchema>;
+
+const RELEVANCE_CANDIDATE_LIMIT = 200;
+
+/** Read-only ranked branch for GET /jobs. Nothing here writes a score to storage. */
+export class JobRelevanceService {
+  async rankedPage(where: Prisma.JobWhereInput, query: JobListQuery) {
+    const [profile, candidates] = await Promise.all([
+      prisma.candidateProfile.findFirst({
+        select: {
+          professionalTitle: true,
+          currentDesignation: true,
+          currentLocation: true,
+          totalExperienceYears: true,
+          skills: { select: { name: true } },
+          jobPreference: { select: { preferredJobTitles: true, preferredLocations: true, workModes: true } },
+        },
+      }),
+      prisma.job.findMany({
+        where,
+        orderBy: [{ firstDiscoveredAt: 'desc' }, { id: 'asc' }],
+        take: RELEVANCE_CANDIDATE_LIMIT,
+        include: { sourceListings: { include: { source: { select: { name: true, supportStatus: true } } } } },
+      }),
+    ]);
+
+    const relevanceProfile: RelevanceProfile = {
+      professionalTitle: profile?.professionalTitle ?? null,
+      currentDesignation: profile?.currentDesignation ?? null,
+      currentLocation: profile?.currentLocation ?? null,
+      totalExperienceYears: profile?.totalExperienceYears == null ? null : Number(profile.totalExperienceYears),
+      skills: profile?.skills.map((skill) => skill.name) ?? [],
+      preferredJobTitles: profile?.jobPreference?.preferredJobTitles ?? [],
+      preferredLocations: profile?.jobPreference?.preferredLocations ?? [],
+      workModes: profile?.jobPreference?.workModes ?? [],
+    };
+
+    const scored = candidates
+      .flatMap((job) => {
+        const relevance = scoreListing(job, relevanceProfile);
+        return relevance.isHardMismatch ? [] : [{ job, relevance }];
+      })
+      .sort((left, right) => right.relevance.score - left.relevance.score || left.job.id.localeCompare(right.job.id));
+
+    const total = scored.length;
+    const page = scored.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
+    return {
+      data: page.map(({ job, relevance }) => ({ ...job, relevance })),
+      pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) },
+    };
+  }
+}

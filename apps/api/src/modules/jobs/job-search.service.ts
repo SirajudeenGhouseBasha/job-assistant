@@ -3,14 +3,14 @@ import { JobSearchMode, JobSearchStatus, Prisma } from '@prisma/client';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { resumeSkillSignals } from './resume-skill-signals.js';
-import { generateProfileSearches, type ProfileSearchInput } from './profile-search-query.service.js';
+import { generateProfileSearches, groupProfileSearches, type ProfileSearchInput } from './profile-search-query.service.js';
 
 function asNumber(value: unknown) {
   return value == null ? null : Number(value);
 }
 
 export class JobSearchService {
-  async generate() {
+  private async profileInput() {
     const profile = await prisma.candidateProfile.findFirst({
       select: {
         id: true,
@@ -34,7 +34,7 @@ export class JobSearchService {
         },
       },
     });
-    if (!profile) throw new AppError(409, 'Create a candidate profile before generating searches.');
+    if (!profile) return null;
     const input: ProfileSearchInput = {
       professionalTitle: profile.professionalTitle,
       currentDesignation: profile.currentDesignation,
@@ -52,7 +52,13 @@ export class JobSearchService {
         minimumExperience: asNumber(profile.jobPreference.minimumExperience),
       } : null,
     };
-    const searches = generateProfileSearches(input);
+    return { id: profile.id, input };
+  }
+
+  async generate() {
+    const profile = await this.profileInput();
+    if (!profile) throw new AppError(409, 'Create a candidate profile before generating searches.');
+    const searches = generateProfileSearches(profile.input);
     const now = new Date();
     await prisma.$transaction(searches.map((search) => prisma.jobSearch.upsert({
       where: {
@@ -83,6 +89,13 @@ export class JobSearchService {
       },
     })));
     return { generated: searches.length, profileId: profile.id };
+  }
+
+  /** Live, grouped external links; nothing here is fetched or submitted by the app. */
+  async groupedLinks() {
+    const profile = await this.profileInput();
+    if (!profile) return [];
+    return groupProfileSearches(generateProfileSearches(profile.input));
   }
 
   async list() {
