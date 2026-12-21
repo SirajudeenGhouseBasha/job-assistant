@@ -3,6 +3,7 @@ import {
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   FileText,
   GraduationCap,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import { JobMatchesDashboard } from './JobMatchesDashboard';
 import { CompanyIntelligenceDashboard } from './CompanyIntelligenceDashboard';
 import { EmailOutreachDashboard } from './EmailOutreachDashboard';
 import { GmailIntegrationSettings } from './GmailIntegrationSettings';
+import { JobApplicationsDashboard } from './JobApplicationsDashboard';
 
 declare namespace JSX {
   type Element = ReactNode;
@@ -42,6 +44,7 @@ type Tab =
   | 'matches'
   | 'companies'
   | 'outreach'
+  | 'applications'
   | 'integrations';
 type Profile = Record<string, any> & {
   educations?: any[];
@@ -76,6 +79,7 @@ const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = 
   { label: 'Job Matches', tab: 'matches', icon: Sparkles },
   { label: 'Company Intelligence', tab: 'companies', icon: Building2 },
   { label: 'Email Outreach', tab: 'outreach', icon: Mail },
+  { label: 'Job Applications', tab: 'applications', icon: ClipboardCheck },
   { label: 'Email integrations', tab: 'integrations', icon: Settings },
 ];
 
@@ -165,6 +169,7 @@ function Page({
     );
   if (tab === 'companies') return <CompanyIntelligenceDashboard />;
   if (tab === 'outreach') return <EmailOutreachDashboard />;
+  if (tab === 'applications') return <JobApplicationsDashboard />;
   if (tab === 'integrations') return <GmailIntegrationSettings />;
   return <Resumes profile={profile} invalidate={invalidate} />;
 }

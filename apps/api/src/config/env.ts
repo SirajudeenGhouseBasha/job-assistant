@@ -61,6 +61,9 @@ const envSchema = z.object({
         .map((host) => host.trim().toLowerCase())
         .filter(Boolean),
     ),
+  BROWSER_NAVIGATION_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(120_000).default(30_000),
+  APPLICATION_MAX_STEPS: z.coerce.number().int().min(1).max(20).default(10),
+  APPLICATION_STORAGE_DIRECTORY: z.string().default('./storage/applications'),
   JOB_MATCH_WEIGHTS: z
     .string()
     .default(

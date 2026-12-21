@@ -13,6 +13,10 @@ import {
   startEmailOutreachWorker,
   stopEmailOutreachWorker,
 } from './workers/email-outreach.worker.js';
+import {
+  startJobApplicationWorker,
+  stopJobApplicationWorker,
+} from './workers/job-application.worker.js';
 
 const app = createApp();
 const server = app.listen(env.API_PORT, () => {
@@ -24,6 +28,7 @@ try {
   await startJobMatchingWorker();
   await startCompanyResearchWorker();
   await startEmailOutreachWorker();
+  await startJobApplicationWorker();
 } catch (error) {
   logger.fatal({ err: error }, 'Unable to start background job workers');
   server.close(() => process.exit(1));
@@ -36,6 +41,7 @@ async function shutdown(signal: string) {
     await stopJobMatchingWorker();
     await stopCompanyResearchWorker();
     await stopEmailOutreachWorker();
+    await stopJobApplicationWorker();
     await Promise.all([prisma.$disconnect(), redis.quit()]);
     process.exit(0);
   });
