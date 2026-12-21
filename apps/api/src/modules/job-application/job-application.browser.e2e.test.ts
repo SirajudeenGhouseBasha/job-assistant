@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -258,22 +257,11 @@ describe('JobApplicationBrowserEngine (real Chromium against controlled local fi
     if (!addr || typeof addr === 'string') throw new Error('Unexpected server address');
     baseUrl = `http://127.0.0.1:${addr.port}`;
 
-    const fallbackShell = process.env.LOCALAPPDATA
-      ? join(
-          process.env.LOCALAPPDATA,
-          'ms-playwright',
-          'chromium_headless_shell-1248',
-          'chrome-headless-shell-win64',
-          'chrome-headless-shell.exe',
-        )
-      : undefined;
-
     engine = new JobApplicationBrowserEngine({
       headless: true,
       allowedHosts: ['127.0.0.1'],
       navigationTimeoutMs: 15_000,
       documentStorage: new ApplicationDocumentStorage(storageDir),
-      ...(fallbackShell && existsSync(fallbackShell) ? { executablePath: fallbackShell } : {}),
     });
   }, 30_000);
 

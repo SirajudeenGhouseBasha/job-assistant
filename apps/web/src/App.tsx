@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Bell,
   Bot,
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   FileText,
   GraduationCap,
@@ -12,13 +14,16 @@ import {
   LoaderCircle,
   Mail,
   MapPin,
+  Menu,
   Plus,
+  Radar,
   Settings,
   Sparkles,
   Trash2,
   Upload,
   UserRound,
   Wrench,
+  X,
 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
 
@@ -30,6 +35,7 @@ import { GmailIntegrationSettings } from './GmailIntegrationSettings';
 import { JobApplicationsDashboard } from './JobApplicationsDashboard';
 import { ApplicationTrackerDashboard } from './ApplicationTrackerDashboard';
 import { AutomationCenterDashboard } from './AutomationCenterDashboard';
+import { AlertBanner, MetricCard, RefreshButton } from './components/ui';
 
 declare namespace JSX {
   type Element = ReactNode;
@@ -73,23 +79,56 @@ async function api<T>(path: string, options?: RequestInit): Promise<T> {
   return body?.data as T;
 }
 
-const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = [
-  { label: 'Overview', tab: 'overview', icon: LayoutDashboard },
-  { label: 'Personal information', tab: 'personal', icon: UserRound },
-  { label: 'Experience', tab: 'experience', icon: BriefcaseBusiness },
-  { label: 'Education', tab: 'education', icon: GraduationCap },
-  { label: 'Technical skills', tab: 'skills', icon: Wrench },
-  { label: 'Job preferences', tab: 'preferences', icon: MapPin },
-  { label: 'Resume library', tab: 'resumes', icon: FileText },
-  { label: 'Job discovery', tab: 'jobs', icon: BriefcaseBusiness },
-  { label: 'Job Matches', tab: 'matches', icon: Sparkles },
-  { label: 'Company Intelligence', tab: 'companies', icon: Building2 },
-  { label: 'Email Outreach', tab: 'outreach', icon: Mail },
-  { label: 'Job Applications', tab: 'applications', icon: ClipboardCheck },
-  { label: 'Application Tracker', tab: 'tracker', icon: Kanban },
-  { label: 'Automation Center', tab: 'automation', icon: Bot },
-  { label: 'Email integrations', tab: 'integrations', icon: Settings },
+const navigationGroups: Array<{
+  group: string;
+  items: { label: string; tab: Tab; icon: typeof LayoutDashboard }[];
+}> = [
+  {
+    group: 'Workspace',
+    items: [
+      { label: 'Overview', tab: 'overview', icon: LayoutDashboard },
+      { label: 'Personal information', tab: 'personal', icon: UserRound },
+      { label: 'Experience', tab: 'experience', icon: BriefcaseBusiness },
+      { label: 'Education', tab: 'education', icon: GraduationCap },
+      { label: 'Technical skills', tab: 'skills', icon: Wrench },
+      { label: 'Job preferences', tab: 'preferences', icon: MapPin },
+      { label: 'Resume library', tab: 'resumes', icon: FileText },
+    ],
+  },
+  {
+    group: 'Discovery & Intelligence',
+    items: [
+      { label: 'Job discovery', tab: 'jobs', icon: Radar },
+      { label: 'Job Matches', tab: 'matches', icon: Sparkles },
+      { label: 'Company Intelligence', tab: 'companies', icon: Building2 },
+    ],
+  },
+  {
+    group: 'Outreach & Pipeline',
+    items: [
+      { label: 'Email Outreach', tab: 'outreach', icon: Mail },
+      { label: 'Job Applications', tab: 'applications', icon: ClipboardCheck },
+      { label: 'Application Tracker', tab: 'tracker', icon: Kanban },
+    ],
+  },
+  {
+    group: 'Automation & Settings',
+    items: [
+      { label: 'Automation Center', tab: 'automation', icon: Bot },
+      { label: 'Email integrations', tab: 'integrations', icon: Settings },
+    ],
+  },
 ];
+
+const tabMeta: Record<Tab, { label: string; group: string }> = navigationGroups.reduce(
+  (acc, group) => {
+    for (const item of group.items) {
+      acc[item.tab] = { label: item.label, group: group.group };
+    }
+    return acc;
+  },
+  {} as Record<Tab, { label: string; group: string }>,
+);
 
 export function App() {
   const [tab, setTab] = useState<Tab>(() =>
@@ -97,48 +136,213 @@ export function App() {
       ? 'integrations'
       : 'overview',
   );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const client = useQueryClient();
   const profileQuery = useQuery({
     queryKey: ['profile'],
     queryFn: () => api<Profile | null>('/candidate-profile'),
   });
+  const notificationsQuery = useQuery({
+    queryKey: ['header-notifications'],
+    queryFn: async () => {
+      const response = await fetch(`${API}/tracker/notifications?unreadOnly=true`);
+      if (!response.ok) return { unreadCount: 0 };
+      const body = await response.json();
+      return { unreadCount: Number(body?.unreadCount ?? 0) };
+    },
+    refetchInterval: 30_000,
+    retry: false,
+  });
   const invalidate = () => client.invalidateQueries({ queryKey: ['profile'] });
   const profile = profileQuery.data;
+  const unreadCount = notificationsQuery.data?.unreadCount ?? 0;
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <aside className="fixed inset-y-0 hidden w-64 border-r border-slate-200 bg-white p-5 md:block">
-        <div className="mb-9 flex items-center gap-3 px-2">
-          <div className="grid h-9 w-9 place-items-center rounded-lg bg-blue-600 font-bold text-white">
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const sidebarContent = (
+    <>
+      <div className="mb-6 flex items-center justify-between px-2 pt-1">
+        <button
+          type="button"
+          onClick={() => selectTab('overview')}
+          className="flex items-center gap-3 text-left"
+        >
+          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-sm font-bold text-white shadow-sm">
             AI
           </div>
-          <span className="font-semibold">Job Hunter</span>
+          <div>
+            <span className="block text-sm font-bold leading-tight text-slate-900">Job Hunter</span>
+            <span className="block text-[11px] font-medium text-slate-500">Career Automation</span>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-label="Close navigation"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 md:hidden"
+        >
+          <X size={18} />
+        </button>
+      </div>
+      <nav className="flex-1 space-y-5 overflow-y-auto pr-1" aria-label="Main navigation">
+        {navigationGroups.map(({ group, items }) => (
+          <div key={group}>
+            <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              {group}
+            </p>
+            <div className="space-y-0.5">
+              {items.map(({ label, tab: itemTab, icon: Icon }) => {
+                const active = tab === itemTab;
+                return (
+                  <button
+                    key={itemTab}
+                    type="button"
+                    onClick={() => selectTab(itemTab)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`group relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-medium transition ${
+                      active
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    }`}
+                  >
+                    {active && (
+                      <span
+                        className="absolute left-0 top-1.5 bottom-1.5 w-1 rounded-r-full bg-blue-600"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <Icon
+                      size={16}
+                      className={active ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-600'}
+                    />
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+      <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50 p-3">
+        <div className="flex items-center gap-2.5">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-blue-100 text-xs font-bold text-blue-700">
+            {(profile?.fullName?.[0] ?? 'C').toUpperCase()}
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-slate-800">
+              {profile?.fullName || 'Candidate Workspace'}
+            </p>
+            <p className="truncate text-[11px] text-slate-500">
+              {profile?.professionalTitle || 'Profile ready'}
+            </p>
+          </div>
         </div>
-        <nav className="space-y-1">
-          {navigation.map(({ label, tab: itemTab, icon: Icon }) => (
-            <button
-              key={itemTab}
-              onClick={() => setTab(itemTab)}
-              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm font-medium ${tab === itemTab ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100'}`}
-            >
-              <Icon size={18} />
-              {label}
-            </button>
-          ))}
-        </nav>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f4f6fa] text-slate-900">
+      {/* Desktop Sidebar */}
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-slate-200/80 bg-white p-4 md:flex">
+        {sidebarContent}
       </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-slate-950/40 backdrop-blur-[2px] md:hidden"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setMobileMenuOpen(false);
+          }}
+        >
+          <aside className="animate-slide-in-left flex h-full w-72 flex-col bg-white p-4 shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
       <main className="md:ml-64">
-        <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-6">
-          <p className="text-sm text-slate-500">Candidate workspace</p>
-          <Settings size={19} className="text-slate-500" />
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-md sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open navigation menu"
+              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 md:hidden"
+            >
+              <Menu size={18} />
+            </button>
+            <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+              <span className="hidden truncate sm:inline">{tabMeta[tab].group}</span>
+              <ChevronRight size={13} className="hidden shrink-0 text-slate-400 sm:inline" />
+              <span className="truncate font-semibold text-slate-800">{tabMeta[tab].label}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span
+              className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 sm:inline-flex"
+              title="Connected to local API workspace"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Local API
+            </span>
+            <RefreshButton
+              compact
+              label="Refresh workspace"
+              isRefreshing={profileQuery.isFetching || notificationsQuery.isFetching}
+              lastUpdated={profileQuery.dataUpdatedAt}
+              onClick={() => {
+                void client.invalidateQueries();
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => selectTab('tracker')}
+              aria-label={`Notifications (${unreadCount} unread)`}
+              title="View notifications in Application Tracker"
+              className="button-secondary relative !p-2"
+            >
+              <Bell size={15} className="text-slate-600" />
+              {unreadCount > 0 && (
+                <span className="absolute -right-1 -top-1 grid h-4 min-w-[16px] place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => selectTab('integrations')}
+              aria-label="Settings and integrations"
+              title="Settings and integrations"
+              className="button-secondary !p-2"
+            >
+              <Settings size={15} className="text-slate-600" />
+            </button>
+          </div>
         </header>
-        <div className="mx-auto max-w-6xl p-6 lg:p-10">
+        <div className="animate-fade-in mx-auto max-w-[1440px] p-4 sm:p-6 lg:p-8">
           {profileQuery.isLoading ? (
             <Loading />
           ) : profileQuery.isError ? (
-            <ErrorState message={(profileQuery.error as Error).message} />
+            <AlertBanner
+              tone="error"
+              title="Could not load candidate workspace"
+              message={(profileQuery.error as Error).message}
+              action={
+                <RefreshButton
+                  label="Retry"
+                  isRefreshing={profileQuery.isFetching}
+                  onClick={() => void profileQuery.refetch()}
+                />
+              }
+            />
           ) : (
-            <Page tab={tab} profile={profile} invalidate={invalidate} navigate={setTab} />
+            <Page tab={tab} profile={profile} invalidate={invalidate} navigate={selectTab} />
           )}
         </div>
       </main>
@@ -191,49 +395,128 @@ function Overview({
   profile: Profile | null | undefined;
   navigate: (tab: Tab) => void;
 }) {
-  const cards = [
-    [
-      'Experience',
-      profile?.totalExperienceYears ? `${profile.totalExperienceYears} years` : 'Add details',
-      'experience',
-    ],
-    ['Skills', `${profile?.skills?.length ?? 0} listed`, 'skills'],
-    ['Resumes', `${profile?.resumes?.length ?? 0} uploaded`, 'resumes'],
-    ['Preferences', profile?.jobPreference ? 'Configured' : 'Needs setup', 'preferences'],
-  ] as const;
+  const completionChecks = [
+    Boolean(profile?.fullName && profile?.email),
+    Boolean(profile?.workExperiences?.length),
+    Boolean(profile?.educations?.length),
+    Boolean(profile?.skills?.length),
+    Boolean(profile?.jobPreference),
+    Boolean(profile?.resumes?.length),
+  ];
+  const completedCount = completionChecks.filter(Boolean).length;
+  const completionPct = Math.round((completedCount / completionChecks.length) * 100);
+
   return (
-    <>
-      <div className="mb-8">
-        <p className="mb-2 text-sm font-medium text-blue-600">Candidate profile</p>
-        <h1 className="text-3xl font-bold tracking-tight">
-          {profile?.fullName ? `Welcome, ${profile.fullName}` : 'Set up your profile'}
-        </h1>
-        <p className="mt-2 text-slate-600">
-          This information is private and is never submitted without your approval.
+    <div className="space-y-6">
+      <div className="card overflow-hidden bg-gradient-to-br from-slate-900 via-blue-950 to-indigo-950 p-6 text-white sm:p-8">
+        <p className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-blue-300">
+          <Sparkles size={13} /> Workspace Command Center
         </p>
+        <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
+          {profile?.fullName ? `Welcome back, ${profile.fullName}` : 'Set up your AI Job Hunter workspace'}
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm text-slate-300">
+          Private, approval-first career automation. Nothing is ever sent or submitted without your
+          explicit review.
+        </p>
+        <div className="mt-6 flex flex-wrap gap-2.5">
+          <button type="button" onClick={() => navigate('jobs')} className="button">
+            <BriefcaseBusiness size={15} /> Open Job Discovery
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('tracker')}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/20"
+          >
+            <Kanban size={15} /> Application Tracker
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('automation')}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/20"
+          >
+            <Bot size={15} /> Automation Center
+          </button>
+        </div>
       </div>
+
       {!profile && (
         <Empty
           title="Start with your candidate profile"
-          description="Add the essentials before uploading tailored resume versions."
+          description="Add the essentials before uploading tailored resume versions and running discovery."
           action="Add personal information"
           onClick={() => navigate('personal')}
         />
       )}
+
       <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {cards.map(([label, value, next]) => (
-          <button
-            onClick={() => navigate(next)}
-            className="rounded-xl border border-slate-200 bg-white p-5 text-left shadow-sm transition hover:border-blue-300"
-            key={label}
-          >
-            <p className="text-sm font-medium text-slate-500">{label}</p>
-            <p className="mt-3 text-xl font-bold">{value}</p>
-            <p className="mt-2 text-xs text-blue-600">Manage {label.toLowerCase()}</p>
-          </button>
-        ))}
+        <MetricCard
+          label="Experience"
+          value={profile?.totalExperienceYears ? `${profile.totalExperienceYears} yrs` : 'Add details'}
+          hint="Manage work history"
+          icon={<BriefcaseBusiness size={17} />}
+          tone="blue"
+          onClick={() => navigate('experience')}
+        />
+        <MetricCard
+          label="Skills"
+          value={`${profile?.skills?.length ?? 0}`}
+          hint="Technical skills indexed"
+          icon={<Wrench size={17} />}
+          tone="violet"
+          onClick={() => navigate('skills')}
+        />
+        <MetricCard
+          label="Resumes"
+          value={`${profile?.resumes?.length ?? 0}`}
+          hint="Uploaded versions"
+          icon={<FileText size={17} />}
+          tone="emerald"
+          onClick={() => navigate('resumes')}
+        />
+        <MetricCard
+          label="Profile Readiness"
+          value={`${completionPct}%`}
+          hint={`${completedCount} of ${completionChecks.length} sections ready`}
+          icon={<CheckCircle2 size={17} />}
+          tone={completionPct === 100 ? 'emerald' : 'amber'}
+          onClick={() => navigate('preferences')}
+        />
       </section>
-    </>
+
+      <div className="card p-5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-900">Quick Workflow Shortcuts</h2>
+          <span className="text-xs text-slate-500">End-to-end pipeline</span>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            ['1. Discover Jobs', 'Search configured boards & rank fit', 'jobs', BriefcaseBusiness],
+            ['2. Match & Tailor', 'Review AI match explanations', 'matches', Sparkles],
+            ['3. Outreach & Apply', 'Approve drafts & Playwright forms', 'applications', ClipboardCheck],
+            ['4. Track & Follow-up', 'Monitor replies & interviews', 'tracker', Kanban],
+          ].map(([title, desc, next, Icon]) => {
+            const C = Icon as typeof LayoutDashboard;
+            return (
+              <button
+                key={String(title)}
+                type="button"
+                onClick={() => navigate(next as Tab)}
+                className="card-hover flex items-start gap-3 p-4 text-left"
+              >
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-600">
+                  <C size={17} />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-slate-900">{String(title)}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{String(desc)}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 

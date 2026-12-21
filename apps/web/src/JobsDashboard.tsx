@@ -1,17 +1,42 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowDownUp,
+  Bookmark,
   BriefcaseBusiness,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Copy,
   ExternalLink,
+  EyeOff,
+  FileText,
   Filter,
+  Globe,
+  History,
+  Layers,
   LoaderCircle,
   MapPin,
+  Radar,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
+  Wallet,
   X,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useMemo, useState } from 'react';
+
+import {
+  AlertBanner,
+  CardSkeleton,
+  CompanyAvatar,
+  Drawer,
+  EmptyState,
+  MetricCard,
+  PageHeader,
+  RefreshButton,
+  formatRelativeTime,
+} from './components/ui';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
@@ -97,6 +122,8 @@ type ApplicationDraft = {
   notice: string;
 };
 
+type RailTab = 'sources' | 'history' | 'links';
+
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     headers: { 'Content-Type': 'application/json', ...options?.headers },
@@ -179,26 +206,44 @@ const emptyFilters: Filters = {
   publishedFrom: '',
 };
 
+const FILTER_LABELS: Partial<Record<keyof Filters, string>> = {
+  keyword: 'Keyword',
+  skills: 'Skills',
+  location: 'Location',
+  source: 'Source',
+  workArrangement: 'Mode',
+  employmentType: 'Type',
+  minimumExperience: 'Min Exp',
+  maximumExperience: 'Max Exp',
+  minimumSalary: 'Min Salary',
+  maximumSalary: 'Max Salary',
+  salaryCurrency: 'Currency',
+  publishedFrom: 'Since',
+};
+
 export function JobsDashboard() {
   const [filters, setFilters] = useState(emptyFilters);
   const [draft, setDraft] = useState(emptyFilters);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [railTab, setRailTab] = useState<RailTab>('sources');
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ tone: 'info' | 'success' | 'warning'; text: string } | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [verifiedSince, setVerifiedSince] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'relevance'>('firstDiscoveredAt');
   const [draftJobId, setDraftJobId] = useState<string | null>(null);
-  const [applicationDraftResult, setApplicationDraftResult] = useState<ApplicationDraft | null>(
-    null,
-  );
+  const [applicationDraftResult, setApplicationDraftResult] = useState<ApplicationDraft | null>(null);
   const [applicationDraftError, setApplicationDraftError] = useState('');
   const [applicationWorkflow, setApplicationWorkflow] = useState<any | null>(null);
+  const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
+
   const client = useQueryClient();
   const jobsQuery = useQuery({
     queryKey: ['jobs', filters, page, verifiedSince, sortBy],
     queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince, sortBy)}`),
     refetchInterval: 15_000,
+    placeholderData: (prev) => prev,
   });
   const statsQuery = useQuery({
     queryKey: ['job-stats'],
@@ -222,7 +267,7 @@ export function JobsDashboard() {
   });
   const historyQuery = useQuery({
     queryKey: ['job-history'],
-    queryFn: () => api<any>('/jobs/discovery/history?pageSize=6'),
+    queryFn: () => api<any>('/jobs/discovery/history?pageSize=8'),
     refetchInterval: activeRunId ? 2_000 : 15_000,
     refetchIntervalInBackground: Boolean(activeRunId),
   });
@@ -238,6 +283,13 @@ export function JobsDashboard() {
     queryFn: () => api<Job>(`/jobs/${selectedId}`),
     enabled: Boolean(selectedId),
   });
+
+  const isAnyRefreshing =
+    jobsQuery.isFetching ||
+    statsQuery.isFetching ||
+    sourceQuery.isFetching ||
+    historyQuery.isFetching;
+
   const refresh = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: ['jobs'] }),
@@ -247,6 +299,7 @@ export function JobsDashboard() {
       client.invalidateQueries({ queryKey: ['job-searches'] }),
       client.invalidateQueries({ queryKey: ['job-search-link-groups'] }),
     ]);
+
   const discover = useMutation({
     mutationFn: (criteria: Record<string, unknown>) =>
       api<{ runId: string; duplicate: boolean }>('/jobs/discovery/run', {
@@ -255,42 +308,53 @@ export function JobsDashboard() {
       }),
     onSuccess: async (result) => {
       setActiveRunId(result.runId);
-      setNotice(
-        result.duplicate
-          ? 'An identical discovery is already queued or running.'
-          : 'Discovery queued. Follow its status below.',
-      );
+      setRailTab('history');
+      setNotice({
+        tone: result.duplicate ? 'warning' : 'info',
+        text: result.duplicate
+          ? 'An identical discovery run is already queued or processing.'
+          : 'Discovery queued. Tracking live source progress below.',
+      });
       await refresh();
     },
   });
+
   const statusChange = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: JobStatus }) =>
-      api<Job>(`/jobs/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) }),
-    onSuccess: async () => {
-      setNotice('Job status updated.');
+    mutationFn: ({ id, status }: { id: string; status: JobStatus }) => {
+      setUpdatingJobId(id);
+      return api<Job>(`/jobs/${id}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+    },
+    onSuccess: async (_job, vars) => {
+      setNotice({ tone: 'success', text: `Job marked as ${format(vars.status)}.` });
       await refresh();
     },
+    onSettled: () => setUpdatingJobId(null),
   });
+
   const openSearch = useMutation({
     mutationFn: (id: string) => api<JobSearch>(`/jobs/searches/${id}/open`, { method: 'POST' }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['job-searches'] }),
   });
+
   const applicationDraft = useMutation({
     mutationFn: (jobId: string) =>
       api<ApplicationDraft>(`/jobs/${jobId}/application-draft`, { method: 'POST' }),
     onSuccess: (result) => setApplicationDraftResult(result),
     onError: (error) => setApplicationDraftError((error as Error).message),
   });
+
   const assistedApplication = useMutation({
     mutationFn: ({ path, body }: { path: string; body?: object }) =>
       api<any>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
     onSuccess: (workflow) => {
       setApplicationWorkflow(workflow);
-      setNotice(
-        workflow.status === 'SUBMITTED'
-          ? 'Application submitted after approval.'
-          : 'Browser workflow updated. Review the live form before approving it.',
-      );
+      setNotice({
+        tone: 'success',
+        text:
+          workflow.status === 'SUBMITTED'
+            ? 'Application submitted after approval.'
+            : 'Browser workflow updated. Review the live form before approving it.',
+      });
     },
   });
 
@@ -300,8 +364,31 @@ export function JobsDashboard() {
     setFilters({ ...draft });
     setVerifiedSince(null);
   };
+
+  const applyStatusQuickFilter = (nextStatus: JobStatus) => {
+    setPage(1);
+    setVerifiedSince(null);
+    setDraft((prev) => ({ ...prev, status: nextStatus }));
+    setFilters((prev) => ({ ...prev, status: nextStatus }));
+  };
+
+  const clearSingleFilter = (key: keyof Filters) => {
+    const resetVal = key === 'status' ? 'ACTIVE' : '';
+    setPage(1);
+    setDraft((prev) => ({ ...prev, [key]: resetVal }));
+    setFilters((prev) => ({ ...prev, [key]: resetVal }));
+  };
+
+  const clearAllFilters = () => {
+    setDraft(emptyFilters);
+    setFilters(emptyFilters);
+    setVerifiedSince(null);
+    setPage(1);
+  };
+
   const historyRuns = historyQuery.data?.data ?? [];
   const trackedRun = runQuery.data ?? historyRuns.find((run: any) => run.id === activeRunId);
+
   useEffect(() => {
     if (
       !activeRunId ||
@@ -309,7 +396,10 @@ export function JobsDashboard() {
       !['COMPLETED', 'PARTIAL', 'FAILED'].includes(trackedRun.status)
     )
       return;
-    setNotice(discoverySummary(trackedRun));
+    setNotice({
+      tone: trackedRun.status === 'FAILED' ? 'warning' : 'success',
+      text: discoverySummary(trackedRun),
+    });
     setVerifiedSince(trackedRun.startedAt ?? trackedRun.createdAt);
     setActiveRunId(null);
     void refresh();
@@ -352,6 +442,7 @@ export function JobsDashboard() {
     setApplicationDraftError('');
     applicationDraft.mutate(jobId);
   };
+
   const startAssistedApplication = (jobId: string) => {
     assistedApplication.mutate({ path: '/application-workflows', body: { jobId } });
   };
@@ -375,15 +466,47 @@ export function JobsDashboard() {
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      setNotice('Application draft copied. Review it before submitting.');
+      setNotice({ tone: 'success', text: 'Application draft copied to clipboard.' });
     } catch {
-      setNotice('Clipboard unavailable. Select the draft text to copy it manually.');
+      setNotice({ tone: 'warning', text: 'Clipboard unavailable. Copy the draft text manually.' });
     }
   };
 
   const stats = statsQuery.data;
   const result = jobsQuery.data;
   const jobs = result?.data ?? [];
+  const totalResults = result?.pagination?.total ?? 0;
+  const pageSize = result?.pagination?.pageSize ?? 15;
+  const rangeStart = totalResults === 0 ? 0 : (page - 1) * pageSize + 1;
+  const rangeEnd = Math.min(page * pageSize, totalResults);
+
+  const activeAdvancedCount = useMemo(() => {
+    const keys: Array<keyof Filters> = [
+      'skills',
+      'source',
+      'workArrangement',
+      'employmentType',
+      'minimumExperience',
+      'maximumExperience',
+      'minimumSalary',
+      'maximumSalary',
+      'salaryCurrency',
+      'publishedFrom',
+    ];
+    return keys.filter((k) => Boolean(draft[k])).length;
+  }, [draft]);
+
+  const appliedChips = useMemo(() => {
+    const chips: Array<{ key: keyof Filters; label: string; value: string }> = [];
+    for (const key of Object.keys(FILTER_LABELS) as Array<keyof Filters>) {
+      const value = filters[key];
+      if (value) {
+        chips.push({ key, label: FILTER_LABELS[key]!, value });
+      }
+    }
+    return chips;
+  }, [filters]);
+
   const sortSearches = (searches: JobSearch[]) =>
     [...searches].sort(
       (left, right) =>
@@ -393,11 +516,8 @@ export function JobsDashboard() {
   const linkedInSearches = sortSearches(
     (searchQuery.data ?? []).filter((search) => search.sourceProvider === 'LINKEDIN'),
   ).slice(0, 8);
-  const otherExternalSearches = sortSearches(
-    (searchQuery.data ?? []).filter(
-      (search) => search.mode === 'EXTERNAL_LINK' && search.sourceProvider !== 'LINKEDIN',
-    ),
-  ).slice(0, 6);
+  const sources = sourceQuery.data ?? [];
+  const healthySources = sources.filter((s: any) => s.supportStatus === 'FULLY_SUPPORTED').length;
   const loadError =
     jobsQuery.error ??
     statsQuery.error ??
@@ -408,265 +528,403 @@ export function JobsDashboard() {
     runQuery.error;
 
   return (
-    <section className="space-y-7">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-600">
-            <Sparkles size={16} /> Intelligent discovery
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">Job discovery</h1>
-          <p className="mt-2 text-slate-600">
-            Find opportunities from configured public job boards. Listings are never fabricated or
-            scraped behind access controls.
-          </p>
-        </div>
-        <button
-          className="button"
-          disabled={discover.isPending || Boolean(activeRunId)}
-          onClick={() => runFilteredSearch(draft)}
-        >
-          {discover.isPending || activeRunId ? (
-            <LoaderCircle className="animate-spin" size={17} />
-          ) : (
-            <RefreshCw size={17} />
-          )}
-          {activeRunId ? 'Discovery processing' : 'Run discovery'}
-        </button>
-      </div>
+    <section className="space-y-6">
+      <PageHeader
+        eyebrow="Intelligent Discovery"
+        eyebrowIcon={<Radar size={13} />}
+        title="Job Discovery"
+        description="Search configured public job boards, inspect live source health, rank opportunities against your profile, and prepare approval-first applications."
+        actions={
+          <>
+            <RefreshButton
+              onClick={() => void refresh()}
+              isRefreshing={isAnyRefreshing}
+              lastUpdated={jobsQuery.dataUpdatedAt}
+              label="Refresh"
+            />
+            <button
+              type="button"
+              className="button"
+              disabled={discover.isPending || Boolean(activeRunId)}
+              onClick={() => runFilteredSearch(draft)}
+            >
+              {discover.isPending || activeRunId ? (
+                <LoaderCircle className="animate-spin" size={16} />
+              ) : (
+                <Radar size={16} />
+              )}
+              {activeRunId ? 'Discovering…' : 'Run discovery'}
+            </button>
+          </>
+        }
+      />
 
       {notice && (
-        <div
-          role="status"
-          className="flex items-center justify-between rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800"
-        >
-          {notice}
-          <button onClick={() => setNotice('')} aria-label="Dismiss">
-            <X size={16} />
-          </button>
-        </div>
+        <AlertBanner
+          tone={notice.tone}
+          message={notice.text}
+          onDismiss={() => setNotice(null)}
+        />
       )}
       {activeRunId && <DiscoveryProgress run={trackedRun} />}
       {loadError && (
-        <div
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-        >
-          {(loadError as Error).message}
-        </div>
+        <AlertBanner
+          tone="error"
+          title="Unable to load job discovery data"
+          message={(loadError as Error).message}
+          action={
+            <RefreshButton
+              label="Retry"
+              isRefreshing={isAnyRefreshing}
+              onClick={() => void refresh()}
+            />
+          }
+        />
       )}
       {(discover.error || statusChange.error) && (
-        <div
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-        >
-          {(discover.error ?? (statusChange.error as Error)).message}
-        </div>
+        <AlertBanner
+          tone="error"
+          message={(discover.error ?? (statusChange.error as Error)).message}
+        />
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Metric
+      {/* Balanced 5-column KPI row */}
+      <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+        <MetricCard
           label="All discovered"
           value={stats?.total ?? '—'}
-          icon={<BriefcaseBusiness size={18} />}
+          hint="Total indexed roles"
+          icon={<BriefcaseBusiness size={16} />}
+          tone="slate"
+          loading={statsQuery.isLoading}
         />
-        <Metric label="New today" value={stats?.newToday ?? '—'} icon={<Sparkles size={18} />} />
-        <Metric label="Active vacancies" value={stats?.active ?? '—'} icon={<Search size={18} />} />
-        <Metric label="Saved jobs" value={stats?.saved ?? '—'} icon={<Filter size={18} />} />
-        <Metric
-          label="Profile searches"
+        <MetricCard
+          label="New today"
+          value={stats?.newToday ?? '—'}
+          hint="Fresh postings"
+          icon={<Sparkles size={16} />}
+          tone="emerald"
+          loading={statsQuery.isLoading}
+        />
+        <MetricCard
+          label="Active roles"
+          value={stats?.active ?? '—'}
+          hint="Click to filter"
+          icon={<CheckCircle2 size={16} />}
+          tone="blue"
+          active={filters.status === 'ACTIVE'}
+          onClick={() => applyStatusQuickFilter('ACTIVE')}
+          loading={statsQuery.isLoading}
+        />
+        <MetricCard
+          label="Saved jobs"
+          value={stats?.saved ?? '—'}
+          hint="Shortlisted by you"
+          icon={<Bookmark size={16} />}
+          tone="violet"
+          active={filters.status === 'SAVED'}
+          onClick={() => applyStatusQuickFilter('SAVED')}
+          loading={statsQuery.isLoading}
+        />
+        <MetricCard
+          label="Search links"
           value={searchQuery.data?.length ?? '—'}
-          icon={<ExternalLink size={18} />}
+          hint="Profile-generated queries"
+          icon={<Globe size={16} />}
+          tone="amber"
+          onClick={() => setRailTab('links')}
+          loading={searchQuery.isLoading}
         />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.8fr)]">
-        <div className="space-y-5">
-          <form
-            onSubmit={handleFilterSubmit}
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <div>
-                <h2 className="font-semibold">Search and filter jobs</h2>
-                <p className="mt-1 text-xs font-normal text-slate-500">
-                  Run discovery uses the values currently entered here. Leave search fields blank to
-                  use your saved profile; Apply filters only filters jobs already found.
-                </p>
+      {/* Main Split Layout: Results + Sticky Tabbed Inspector Rail */}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-4">
+          {/* Compact Enterprise Filter Toolbar */}
+          <form onSubmit={handleFilterSubmit} className="card p-4">
+            <div className="grid gap-3 md:grid-cols-[1.4fr_1fr_auto]">
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  className="input pl-9"
+                  value={draft.keyword}
+                  onChange={(e) => setDraft({ ...draft, keyword: e.target.value })}
+                  placeholder="Search role, title, or keyword…"
+                  aria-label="Keyword or job title"
+                />
               </div>
-              <ArrowDownUp size={17} className="text-slate-400" />
+              <div className="relative">
+                <MapPin
+                  size={15}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  className="input pl-9"
+                  value={draft.location}
+                  onChange={(e) => setDraft({ ...draft, location: e.target.value })}
+                  placeholder="Locations (e.g. Bengaluru, Remote)"
+                  aria-label="Location"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAdvancedOpen((prev) => !prev)}
+                  className={`button-secondary shrink-0 ${
+                    advancedOpen || activeAdvancedCount > 0
+                      ? '!border-blue-300 !bg-blue-50/70 !text-blue-700'
+                      : ''
+                  }`}
+                  aria-expanded={advancedOpen}
+                >
+                  <SlidersHorizontal size={14} />
+                  <span>Filters</span>
+                  {activeAdvancedCount > 0 && (
+                    <span className="grid h-4 min-w-[16px] place-items-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white">
+                      {activeAdvancedCount}
+                    </span>
+                  )}
+                </button>
+                <button className="button shrink-0" type="submit">
+                  Apply
+                </button>
+              </div>
             </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              <Input
-                label="Keyword or job title"
-                value={draft.keyword}
-                onChange={(value) => setDraft({ ...draft, keyword: value })}
-                placeholder="e.g. Backend Engineer"
-              />
-              <Input
-                label="Location (comma-separated)"
-                value={draft.location}
-                onChange={(value) => setDraft({ ...draft, location: value })}
-                placeholder="e.g. Chennai, Bengaluru"
-              />
-              <Input
-                label="Skills (comma-separated)"
-                value={draft.skills}
-                onChange={(value) => setDraft({ ...draft, skills: value })}
-                placeholder="TypeScript, PostgreSQL"
-              />
-              <label className="text-xs font-semibold text-slate-600">
-                Status
-                <select
-                  className="input mt-1"
-                  value={draft.status}
-                  onChange={(event) =>
-                    setDraft({ ...draft, status: event.target.value as JobStatus })
-                  }
+
+            {/* Quick Status Pills */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+              <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter by job status">
+                {(['ACTIVE', 'SAVED', 'EXPIRED', 'IRRELEVANT'] as JobStatus[]).map((st) => {
+                  const active = filters.status === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => applyStatusQuickFilter(st)}
+                      className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                        active
+                          ? 'bg-slate-900 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80 hover:text-slate-900'
+                      }`}
+                    >
+                      {format(st)}
+                    </button>
+                  );
+                })}
+              </div>
+              {(appliedChips.length > 0 || verifiedSince) && (
+                <button
+                  type="button"
+                  onClick={clearAllFilters}
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-800 hover:underline"
                 >
-                  {['ACTIVE', 'SAVED', 'EXPIRED', 'IRRELEVANT'].map((value) => (
-                    <option key={value} value={value}>
-                      {format(value)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-slate-600">
-                Source
-                <select
-                  className="input mt-1"
-                  value={draft.source}
-                  onChange={(event) => setDraft({ ...draft, source: event.target.value })}
-                >
-                  <option value="">All sources</option>
-                  {[...new Set((sourceQuery.data ?? []).map((source: any) => source.provider))].map(
-                    (provider) => (
+                  Clear all filters
+                </button>
+              )}
+            </div>
+
+            {/* Collapsible Advanced Filters */}
+            {advancedOpen && (
+              <div className="animate-fade-in mt-4 grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Input
+                  label="Skills (comma-separated)"
+                  value={draft.skills}
+                  onChange={(value) => setDraft({ ...draft, skills: value })}
+                  placeholder="TypeScript, PostgreSQL"
+                />
+                <label className="text-xs font-semibold text-slate-600">
+                  Source
+                  <select
+                    className="input mt-1"
+                    value={draft.source}
+                    onChange={(event) => setDraft({ ...draft, source: event.target.value })}
+                  >
+                    <option value="">All sources</option>
+                    {[...new Set(sources.map((source: any) => source.provider))].map((provider) => (
                       <option key={provider} value={provider}>
                         {format(provider)}
                       </option>
-                    ),
-                  )}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-slate-600">
-                Work arrangement
-                <select
-                  className="input mt-1"
-                  value={draft.workArrangement}
-                  onChange={(event) => setDraft({ ...draft, workArrangement: event.target.value })}
-                >
-                  <option value="">Any arrangement</option>
-                  {['REMOTE', 'HYBRID', 'ONSITE'].map((value) => (
-                    <option key={value} value={value}>
-                      {format(value)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="text-xs font-semibold text-slate-600">
-                Employment type
-                <select
-                  className="input mt-1"
-                  value={draft.employmentType}
-                  onChange={(event) => setDraft({ ...draft, employmentType: event.target.value })}
-                >
-                  <option value="">Any employment type</option>
-                  {['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'].map((value) => (
-                    <option key={value} value={value}>
-                      {format(value)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Input
-                label="Published since"
-                type="date"
-                value={draft.publishedFrom}
-                onChange={(value) => setDraft({ ...draft, publishedFrom: value })}
-              />
-              <Input
-                label="Minimum experience (years)"
-                type="number"
-                value={draft.minimumExperience}
-                onChange={(value) => setDraft({ ...draft, minimumExperience: value })}
-              />
-              <Input
-                label="Maximum experience (years)"
-                type="number"
-                value={draft.maximumExperience}
-                onChange={(value) => setDraft({ ...draft, maximumExperience: value })}
-              />
-              <Input
-                label="Minimum salary (LPA for INR)"
-                type="number"
-                value={draft.minimumSalary}
-                onChange={(value) => setDraft({ ...draft, minimumSalary: value })}
-              />
-              <Input
-                label="Maximum salary (LPA for INR)"
-                type="number"
-                value={draft.maximumSalary}
-                onChange={(value) => setDraft({ ...draft, maximumSalary: value })}
-              />
-              <Input
-                label="Salary currency (e.g. INR)"
-                value={draft.salaryCurrency}
-                onChange={(value) => setDraft({ ...draft, salaryCurrency: value.toUpperCase() })}
-                placeholder="INR"
-              />
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button className="button" type="submit">
-                <Search size={16} /> Apply filters
-              </button>
-              <button
-                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
-                type="button"
-                onClick={() => {
-                  setDraft(emptyFilters);
-                  setFilters(emptyFilters);
-                  setVerifiedSince(null);
-                  setPage(1);
-                }}
-              >
-                Clear
-              </button>
-            </div>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold text-slate-600">
+                  Work arrangement
+                  <select
+                    className="input mt-1"
+                    value={draft.workArrangement}
+                    onChange={(event) => setDraft({ ...draft, workArrangement: event.target.value })}
+                  >
+                    <option value="">Any arrangement</option>
+                    {['REMOTE', 'HYBRID', 'ONSITE'].map((value) => (
+                      <option key={value} value={value}>
+                        {format(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="text-xs font-semibold text-slate-600">
+                  Employment type
+                  <select
+                    className="input mt-1"
+                    value={draft.employmentType}
+                    onChange={(event) => setDraft({ ...draft, employmentType: event.target.value })}
+                  >
+                    <option value="">Any employment type</option>
+                    {['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'].map((value) => (
+                      <option key={value} value={value}>
+                        {format(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Input
+                  label="Published since"
+                  type="date"
+                  value={draft.publishedFrom}
+                  onChange={(value) => setDraft({ ...draft, publishedFrom: value })}
+                />
+                <Input
+                  label="Salary currency"
+                  value={draft.salaryCurrency}
+                  onChange={(value) => setDraft({ ...draft, salaryCurrency: value.toUpperCase() })}
+                  placeholder="INR"
+                />
+                <Input
+                  label="Min experience (yrs)"
+                  type="number"
+                  value={draft.minimumExperience}
+                  onChange={(value) => setDraft({ ...draft, minimumExperience: value })}
+                />
+                <Input
+                  label="Max experience (yrs)"
+                  type="number"
+                  value={draft.maximumExperience}
+                  onChange={(value) => setDraft({ ...draft, maximumExperience: value })}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    label="Min salary"
+                    type="number"
+                    value={draft.minimumSalary}
+                    onChange={(value) => setDraft({ ...draft, minimumSalary: value })}
+                  />
+                  <Input
+                    label="Max salary"
+                    type="number"
+                    value={draft.maximumSalary}
+                    onChange={(value) => setDraft({ ...draft, maximumSalary: value })}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 sm:col-span-2 lg:col-span-3">
+                  Tip: <strong>Run discovery</strong> uses the values entered here (leave blank to
+                  use your saved profile). <strong>Apply</strong> filters jobs already discovered.
+                </p>
+              </div>
+            )}
+
+            {/* Active Filter Chips */}
+            {(appliedChips.length > 0 || verifiedSince) && (
+              <div className="mt-3 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
+                {verifiedSince && (
+                  <span className="badge bg-blue-50 text-blue-700">
+                    From latest search
+                    <button
+                      type="button"
+                      onClick={() => setVerifiedSince(null)}
+                      aria-label="Clear latest search filter"
+                      className="ml-0.5 rounded-full p-0.5 hover:bg-blue-100"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                )}
+                {appliedChips.map((chip) => (
+                  <span key={chip.key} className="badge bg-slate-100 text-slate-700">
+                    <span className="text-slate-500">{chip.label}:</span> {chip.value}
+                    <button
+                      type="button"
+                      onClick={() => clearSingleFilter(chip.key)}
+                      aria-label={`Remove ${chip.label} filter`}
+                      className="ml-0.5 rounded-full p-0.5 hover:bg-slate-200"
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
           </form>
 
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">
-              Opportunities{verifiedSince ? ' from this search' : ''}{' '}
-              <span className="ml-1 text-sm font-normal text-slate-500">
-                {result?.pagination?.total ?? ''}
-              </span>
-            </h2>
+          {/* Results Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-0.5">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-bold text-slate-900">
+                Opportunities
+                <span className="ml-2 rounded-full bg-slate-200/70 px-2 py-0.5 text-xs font-semibold text-slate-700">
+                  {totalResults}
+                </span>
+              </h2>
+              {jobsQuery.isFetching && !jobsQuery.isLoading && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-600">
+                  <LoaderCircle size={12} className="animate-spin" /> Syncing…
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-2">
               <button
-                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${sortBy === 'relevance' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'bg-white text-slate-600'}`}
+                type="button"
+                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  sortBy === 'relevance'
+                    ? 'border-blue-300 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
                 onClick={() => {
                   setPage(1);
                   setSortBy(sortBy === 'relevance' ? 'firstDiscoveredAt' : 'relevance');
                 }}
                 aria-pressed={sortBy === 'relevance'}
               >
-                <Sparkles size={14} className="mr-1 inline" />
-                {sortBy === 'relevance' ? 'Ranked by profile fit' : 'Rank by profile fit'}
+                <Sparkles size={13} className="mr-1 inline" />
+                {sortBy === 'relevance' ? 'Sorted by profile fit' : 'Sort by profile fit'}
               </button>
-              <button
+              <RefreshButton
+                compact
+                label="Refresh jobs"
+                isRefreshing={jobsQuery.isFetching}
+                lastUpdated={jobsQuery.dataUpdatedAt}
                 onClick={() => void refresh()}
-                className="rounded-lg border bg-white p-2 text-slate-500 hover:text-blue-600"
-                aria-label="Refresh jobs"
-              >
-                <RefreshCw size={16} />
-              </button>
+              />
             </div>
           </div>
+
+          {/* Job List */}
           {jobsQuery.isLoading ? (
-            <LoadingState />
+            <CardSkeleton rows={4} />
           ) : jobs.length === 0 ? (
             <EmptyState
-              title="No jobs match these filters"
-              description="Adjust the filters or clear them to see more listings. A completed run's checked and matched counts appear in Discovery history."
+              icon={<Filter size={20} />}
+              title="No jobs match your current filters"
+              description="Try loosening your keywords, switching status tabs, or running a fresh discovery across your enabled boards."
+              action={
+                <div className="flex gap-2">
+                  <button type="button" className="button-secondary" onClick={clearAllFilters}>
+                    Clear filters
+                  </button>
+                  <button
+                    type="button"
+                    className="button"
+                    disabled={discover.isPending || Boolean(activeRunId)}
+                    onClick={() => runFilteredSearch(emptyFilters)}
+                  >
+                    <Radar size={15} /> Run discovery
+                  </button>
+                </div>
+              }
             />
           ) : (
             <div className="space-y-3">
@@ -674,31 +932,41 @@ export function JobsDashboard() {
                 <JobCard
                   key={job.id}
                   job={job}
+                  isUpdating={updatingJobId === job.id}
                   onOpen={() => setSelectedId(job.id)}
                   onDraft={() => openApplicationDraft(job.id)}
                   onAutomate={() => startAssistedApplication(job.id)}
                   onStatus={(status) => statusChange.mutate({ id: job.id, status })}
                 />
               ))}
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
-                <span>
-                  Page {result?.pagination?.page ?? 1} of{' '}
-                  {Math.max(result?.pagination?.totalPages ?? 1, 1)}
+
+              {/* Pagination Bar */}
+              <div className="card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+                <span className="text-xs text-slate-600">
+                  Showing <strong className="text-slate-900">{rangeStart}</strong>–
+                  <strong className="text-slate-900">{rangeEnd}</strong> of{' '}
+                  <strong className="text-slate-900">{totalResults}</strong> jobs
                 </span>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-1.5">
                   <button
-                    className="rounded border px-3 py-1 disabled:opacity-40"
+                    type="button"
+                    className="button-secondary !px-2.5 !py-1.5 text-xs"
                     disabled={page <= 1}
                     onClick={() => setPage(page - 1)}
                   >
-                    Previous
+                    <ChevronLeft size={14} /> Prev
                   </button>
+                  <span className="px-2 text-xs font-medium text-slate-600">
+                    Page {result?.pagination?.page ?? 1} /{' '}
+                    {Math.max(result?.pagination?.totalPages ?? 1, 1)}
+                  </span>
                   <button
-                    className="rounded border px-3 py-1 disabled:opacity-40"
+                    type="button"
+                    className="button-secondary !px-2.5 !py-1.5 text-xs"
                     disabled={page >= (result?.pagination?.totalPages ?? 1)}
                     onClick={() => setPage(page + 1)}
                   >
-                    Next
+                    Next <ChevronRight size={14} />
                   </button>
                 </div>
               </div>
@@ -706,182 +974,267 @@ export function JobsDashboard() {
           )}
         </div>
 
-        <aside className="space-y-5">
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-1 font-semibold">LinkedIn searches for you</h2>
-            <p className="mb-4 text-xs text-slate-500">
-              Generated from your saved roles, skills, active-resume skill section, locations and
-              work preferences. Opening a link searches LinkedIn directly; LinkedIn listings are not
-              imported without an authorized integration.
-            </p>
-            {searchQuery.isLoading ? (
-              <LoadingState />
-            ) : linkedInSearches.length === 0 ? (
-              <p className="text-sm text-slate-500">Run discovery to generate LinkedIn searches.</p>
-            ) : (
-              <div className="space-y-3">
-                {linkedInSearches.map((search) => (
-                  <div
-                    key={search.id}
-                    className="border-b border-slate-100 pb-3 last:border-0 last:pb-0"
+        {/* Sticky Tabbed Right Inspector Rail */}
+        <aside className="xl:sticky xl:top-20 xl:self-start">
+          <div className="card overflow-hidden">
+            <div className="grid grid-cols-3 border-b border-slate-200 bg-slate-50/70 p-1" role="tablist">
+              {(
+                [
+                  ['sources', 'Sources', Layers],
+                  ['history', 'History', History],
+                  ['links', 'Links', Globe],
+                ] as Array<[RailTab, string, typeof Layers]>
+              ).map(([key, label, Icon]) => {
+                const active = railTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setRailTab(key)}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                      active
+                        ? 'bg-white text-blue-700 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <b className="text-sm">LinkedIn</b>
-                        <p className="mt-0.5 text-xs text-slate-600">{search.description}</p>
-                      </div>
-                      {search.searchUrl && (
-                        <a
-                          className="shrink-0 rounded border px-2 py-1 text-xs font-semibold text-blue-700"
-                          href={search.searchUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={() => openSearch.mutate(search.id)}
-                        >
-                          Open <ExternalLink size={12} className="inline" />
-                        </a>
-                      )}
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-500">
-                      {format(search.status)}
-                      {search.lastExecutedAt
-                        ? ` · opened ${new Date(search.lastExecutedAt).toLocaleDateString()}`
-                        : ''}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-1 font-semibold">Profile search links</h2>
-            <p className="mb-4 text-xs text-slate-500">
-              Generated for platforms without a public search API. Links open the platform in a new
-              tab; the app never fetches or applies through them.
-            </p>
-            {linkGroupsQuery.isLoading ? (
-              <LoadingState />
-            ) : (linkGroupsQuery.data ?? []).length === 0 ? (
-              <p className="text-sm text-slate-500">
-                Run discovery to generate profile search links.
-              </p>
-            ) : (
-              <div className="space-y-4">
-                {(linkGroupsQuery.data ?? []).map((group, index) => (
-                  <div
-                    key={`${group.platform}-${group.roleVariant}-${group.locationVariant}-${index}`}
-                    className="border-b border-slate-100 pb-3 last:border-0 last:pb-0"
-                  >
-                    <p className="text-xs font-semibold text-slate-700">
-                      {group.platform} · {group.roleVariant} · {group.locationVariant}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {group.links.map((link) => (
-                        <a
-                          key={link.searchUrl}
-                          className="rounded border border-slate-200 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:border-blue-200"
-                          href={link.searchUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title={link.description}
-                        >
-                          {link.label}
-                          <ExternalLink size={11} className="ml-1 inline" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 font-semibold">Job sources</h2>
-            {sourceQuery.isLoading ? (
-              <LoadingState />
-            ) : (
-              <div className="space-y-3">
-                {(sourceQuery.data ?? []).map((source: any) => (
-                  <SourceRow key={source.id} source={source} />
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 font-semibold">Active jobs by source</h2>
-            {!stats?.jobsBySource?.length ? (
-              <p className="text-sm text-slate-500">No active listings yet.</p>
-            ) : (
-              <div className="space-y-3">
-                {stats.jobsBySource.map((item: any) => (
-                  <div key={item.provider} className="flex items-center justify-between text-sm">
-                    <span>{format(item.provider)}</span>
-                    <b>{item.count}</b>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 className="mb-4 font-semibold">Discovery history</h2>
-            {historyQuery.isLoading ? (
-              <LoadingState />
-            ) : historyRuns.length === 0 ? (
-              <p className="text-sm text-slate-500">No discovery runs yet.</p>
-            ) : (
-              <div className="space-y-3">
-                {historyRuns.map((run: any) => (
-                  <div key={run.id} className="border-b border-slate-100 pb-3 last:border-0">
-                    <div className="flex items-center justify-between text-sm">
-                      <b>{format(run.trigger)} search</b>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs ${run.status === 'COMPLETED' ? 'bg-green-50 text-green-700' : run.status === 'FAILED' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-700'}`}
-                      >
-                        {format(run.status)}
+                    <Icon size={13} />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="max-h-[calc(100vh-11rem)] overflow-y-auto p-4">
+              {railTab === 'sources' && (
+                <div className="space-y-5">
+                  <div>
+                    <div className="mb-3 flex items-center justify-between">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Configured sources
+                      </h3>
+                      <span className="badge bg-emerald-50 text-emerald-700">
+                        {healthySources}/{sources.length} ready
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {new Date(run.createdAt).toLocaleString()}
-                    </p>
-                    {run.status === 'COMPLETED' ||
-                    run.status === 'PARTIAL' ||
-                    run.status === 'FAILED' ? (
-                      <p className="mt-1 text-xs text-slate-600">{discoverySummary(run)}</p>
+                    {sourceQuery.isLoading ? (
+                      <div className="space-y-2">
+                        <div className="skeleton h-12 w-full" />
+                        <div className="skeleton h-12 w-full" />
+                      </div>
+                    ) : sources.length === 0 ? (
+                      <p className="text-xs text-slate-500">No job sources configured yet.</p>
                     ) : (
-                      run.stats && (
-                        <p className="mt-1 text-xs text-slate-500">
-                          Checked {run.stats.fetchedListings ?? 0} listings so far ·{' '}
-                          {run.stats.matchedListings ?? 0} matched
-                        </p>
-                      )
+                      <div className="space-y-2.5">
+                        {sources.map((source: any) => (
+                          <SourceRow key={source.id} source={source} />
+                        ))}
+                      </div>
                     )}
-                    {run.status === 'FAILED' && run.error && (
-                      <p className="mt-1 text-xs text-red-700">{run.error}</p>
-                    )}
-                    {run.stats?.providerErrors?.map((error: any, index: number) => (
-                      <p key={`${run.id}-${index}`} className="mt-1 text-xs text-red-700">
-                        {error.source}: {error.message}
-                      </p>
-                    ))}
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+
+                  <div className="border-t border-slate-100 pt-4">
+                    <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Active jobs by source
+                    </h3>
+                    {!stats?.jobsBySource?.length ? (
+                      <p className="text-xs text-slate-500">No active listings yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {stats.jobsBySource.map((item: any) => (
+                          <div
+                            key={item.provider}
+                            className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-xs"
+                          >
+                            <span className="font-medium text-slate-700">{format(item.provider)}</span>
+                            <span className="font-bold text-slate-900">{item.count}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {railTab === 'history' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Recent discovery runs
+                    </h3>
+                    <RefreshButton
+                      compact
+                      label="Refresh history"
+                      isRefreshing={historyQuery.isFetching}
+                      onClick={() => void historyQuery.refetch()}
+                    />
+                  </div>
+                  {historyQuery.isLoading ? (
+                    <div className="space-y-2">
+                      <div className="skeleton h-16 w-full" />
+                      <div className="skeleton h-16 w-full" />
+                    </div>
+                  ) : historyRuns.length === 0 ? (
+                    <p className="text-xs text-slate-500">No discovery runs recorded yet.</p>
+                  ) : (
+                    historyRuns.map((run: any) => {
+                      const badgeStyle =
+                        run.status === 'COMPLETED'
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : run.status === 'FAILED'
+                            ? 'bg-red-50 text-red-700'
+                            : 'bg-amber-50 text-amber-800';
+                      return (
+                        <div
+                          key={run.id}
+                          className="rounded-lg border border-slate-200/80 bg-slate-50/50 p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-800">
+                              {format(run.trigger)} run
+                            </span>
+                            <span className={`badge ${badgeStyle}`}>{format(run.status)}</span>
+                          </div>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            {formatRelativeTime(run.createdAt)} ·{' '}
+                            {new Date(run.createdAt).toLocaleTimeString()}
+                          </p>
+                          {['COMPLETED', 'PARTIAL', 'FAILED'].includes(run.status) ? (
+                            <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+                              {discoverySummary(run)}
+                            </p>
+                          ) : (
+                            run.stats && (
+                              <p className="mt-1.5 text-xs text-slate-500">
+                                Checked {run.stats.fetchedListings ?? 0} · Matched{' '}
+                                {run.stats.matchedListings ?? 0}
+                              </p>
+                            )
+                          )}
+                          {run.status === 'FAILED' && run.error && (
+                            <p className="mt-1 text-xs text-red-700">{run.error}</p>
+                          )}
+                          {run.stats?.providerErrors?.map((error: any, index: number) => (
+                            <p key={`${run.id}-${index}`} className="mt-1 text-[11px] text-red-600">
+                              {error.source}: {error.message}
+                            </p>
+                          ))}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+
+              {railTab === 'links' && (
+                <div className="space-y-5">
+                  <div>
+                    <h3 className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-500">
+                      LinkedIn searches
+                    </h3>
+                    <p className="mb-3 text-[11px] text-slate-500">
+                      Opens LinkedIn directly in a new tab. Listings are never scraped without
+                      authorization.
+                    </p>
+                    {searchQuery.isLoading ? (
+                      <div className="skeleton h-20 w-full" />
+                    ) : linkedInSearches.length === 0 ? (
+                      <p className="text-xs text-slate-500">Run discovery to generate links.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {linkedInSearches.map((search) => (
+                          <div
+                            key={search.id}
+                            className="flex items-start justify-between gap-2 rounded-lg border border-slate-200/80 p-2.5"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-slate-800">
+                                {search.description}
+                              </p>
+                              <p className="mt-0.5 text-[10px] text-slate-500">
+                                {format(search.status)}
+                                {search.lastExecutedAt
+                                  ? ` · opened ${formatRelativeTime(search.lastExecutedAt)}`
+                                  : ''}
+                              </p>
+                            </div>
+                            {search.searchUrl && (
+                              <a
+                                className="button-secondary shrink-0 !px-2 !py-1 text-[11px] !text-blue-700"
+                                href={search.searchUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => openSearch.mutate(search.id)}
+                              >
+                                Open <ExternalLink size={11} />
+                              </a>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-4">
+                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Other platform queries
+                    </h3>
+                    {linkGroupsQuery.isLoading ? (
+                      <div className="skeleton h-20 w-full" />
+                    ) : (linkGroupsQuery.data ?? []).length === 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Run discovery to generate profile search links.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {(linkGroupsQuery.data ?? []).map((group, index) => (
+                          <div
+                            key={`${group.platform}-${group.roleVariant}-${group.locationVariant}-${index}`}
+                            className="rounded-lg bg-slate-50 p-2.5"
+                          >
+                            <p className="text-[11px] font-semibold text-slate-700">
+                              {group.platform} · {group.roleVariant} · {group.locationVariant}
+                            </p>
+                            <div className="mt-1.5 flex flex-wrap gap-1.5">
+                              {group.links.map((link) => (
+                                <a
+                                  key={link.searchUrl}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-blue-700 transition hover:border-blue-300"
+                                  href={link.searchUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={link.description}
+                                >
+                                  {link.label}
+                                  <ExternalLink size={10} />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         </aside>
       </div>
 
       {selectedId && (
-        <JobDetails
+        <JobDetailsDrawer
           job={detailQuery.data}
           loading={detailQuery.isLoading}
           error={detailQuery.error as Error | null}
           onClose={() => setSelectedId(null)}
+          onDraft={() => openApplicationDraft(selectedId)}
           onStatus={(status) => statusChange.mutate({ id: selectedId, status })}
         />
       )}
       {draftJobId && (
-        <ApplicationDraftDialog
+        <ApplicationDraftDrawer
           draft={applicationDraftResult}
           loading={applicationDraft.isPending}
           error={applicationDraftError || (applicationDraft.error as Error | null)?.message || ''}
@@ -890,7 +1243,7 @@ export function JobsDashboard() {
         />
       )}
       {applicationWorkflow && (
-        <ApplicationWorkflowDialog
+        <ApplicationWorkflowDrawer
           workflow={applicationWorkflow}
           loading={assistedApplication.isPending}
           error={assistedApplication.error as Error | null}
@@ -931,56 +1284,51 @@ function Input({
   );
 }
 
-function Metric({
-  label,
-  value,
-  icon,
-}: {
-  label: string;
-  value: string | number;
-  icon: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-      <div className="flex items-center justify-between text-slate-500">
-        <span className="text-sm">{label}</span>
-        {icon}
-      </div>
-      <p className="mt-3 text-2xl font-bold">{value}</p>
-    </div>
-  );
-}
-
 function DiscoveryProgress({ run }: { run: any }) {
   const stats = run?.stats ?? {};
   const state = run?.status ?? 'QUEUED';
   const isQueued = state === 'QUEUED';
   const hasProgress = typeof stats.providersAttempted === 'number';
+  const pct =
+    hasProgress && stats.providersAttempted > 0
+      ? Math.round(((stats.providersSucceeded ?? 0) / stats.providersAttempted) * 100)
+      : 10;
+
   return (
     <section
       role="status"
-      className="rounded-xl border border-blue-200 bg-blue-50 p-5 text-blue-950"
+      className="animate-fade-in rounded-xl border border-blue-200 bg-gradient-to-r from-blue-50 to-indigo-50 p-5 text-blue-950"
     >
-      <div className="flex items-center gap-2">
-        <LoaderCircle size={18} className="animate-spin text-blue-700" />
-        <div>
-          <h2 className="font-semibold">
-            {isQueued ? 'Discovery queued' : 'Discovery processing'}
-          </h2>
-          <p className="mt-0.5 text-sm text-blue-800">
-            {isQueued
-              ? 'Waiting for the discovery worker to begin.'
-              : 'Fetching, filtering, storing and reconciling each enabled source. This run remains in progress until those steps finish.'}
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="grid h-9 w-9 place-items-center rounded-lg bg-white text-blue-600 shadow-sm">
+            <LoaderCircle size={18} className="animate-spin" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold">
+              {isQueued ? 'Discovery queued' : 'Live discovery in progress'}
+            </h2>
+            <p className="text-xs text-blue-800">
+              {isQueued
+                ? 'Waiting for the background worker to pick up this run.'
+                : 'Fetching, normalizing, deduplicating, and matching listings from enabled boards.'}
+            </p>
+          </div>
         </div>
+        {!isQueued && hasProgress && (
+          <span className="badge bg-white text-blue-700 shadow-sm">{pct}% sources</span>
+        )}
       </div>
-      {!isQueued && !hasProgress && (
-        <p className="mt-4 text-sm text-blue-800">Preparing the profile-derived source plan…</p>
-      )}
+      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-blue-200/70">
+        <div
+          className="h-full rounded-full bg-blue-600 transition-all duration-500"
+          style={{ width: `${Math.max(pct, 8)}%` }}
+        />
+      </div>
       {!isQueued && hasProgress && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+        <div className="mt-4 grid gap-2.5 sm:grid-cols-4">
           <ProgressNumber
-            label="Sources"
+            label="Sources checked"
             value={`${stats.providersSucceeded ?? 0}/${stats.providersAttempted ?? 0}`}
           />
           <ProgressNumber label="Listings fetched" value={stats.fetchedListings ?? 0} />
@@ -997,21 +1345,23 @@ function DiscoveryProgress({ run }: { run: any }) {
 
 function ProgressNumber({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-lg bg-white/80 p-3">
-      <p className="text-xs text-blue-800">{label}</p>
-      <p className="mt-1 text-lg font-bold">{value}</p>
+    <div className="rounded-lg border border-white/60 bg-white/80 px-3 py-2.5">
+      <p className="text-[11px] font-medium text-blue-800">{label}</p>
+      <p className="mt-0.5 text-lg font-bold text-slate-900">{value}</p>
     </div>
   );
 }
 
 function JobCard({
   job,
+  isUpdating,
   onOpen,
   onDraft,
   onAutomate,
   onStatus,
 }: {
   job: Job;
+  isUpdating: boolean;
   onOpen: () => void;
   onDraft: () => void;
   onAutomate: () => void;
@@ -1019,81 +1369,166 @@ function JobCard({
 }) {
   const salary =
     job.minimumSalary == null && job.maximumSalary == null
-      ? 'Salary not listed'
+      ? null
       : `${job.salaryCurrency ?? ''} ${job.minimumSalary ?? '?'}${job.maximumSalary == null ? '' : ` – ${job.maximumSalary}`} ${job.salaryPeriod ?? ''}`.trim();
+  const skills = [...(job.requiredSkills ?? []), ...(job.preferredSkills ?? [])];
+  const fitScore = job.relevance?.score;
+  const fitTone =
+    fitScore == null
+      ? ''
+      : fitScore >= 75
+        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+        : fitScore >= 50
+          ? 'bg-blue-50 text-blue-700 border-blue-200'
+          : 'bg-amber-50 text-amber-800 border-amber-200';
+
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-blue-200">
+    <article className="card-hover p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <button className="text-left" onClick={onOpen}>
-          <h3 className="text-lg font-semibold text-slate-900 hover:text-blue-700">{job.title}</h3>
-          <p className="mt-1 font-medium text-slate-600">{job.companyName}</p>
-        </button>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-start gap-3">
+          <CompanyAvatar name={job.companyName} />
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={onOpen}
+              className="text-left text-base font-bold leading-snug text-slate-900 transition hover:text-blue-700"
+            >
+              {job.title}
+            </button>
+            <p className="mt-0.5 text-sm font-medium text-slate-600">{job.companyName}</p>
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
           {job.relevance && (
             <span
-              className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700"
+              className={`badge border ${fitTone}`}
               title={`Title ${job.relevance.breakdown.title} · Skills ${job.relevance.breakdown.skill} · Seniority ${job.relevance.breakdown.seniority} · Location ${job.relevance.breakdown.location}`}
             >
+              <Sparkles size={11} />
               Fit {job.relevance.score}
             </span>
           )}
-          <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">
-            {format(job.sourceProvider)}
-          </span>
+          <span className="badge bg-slate-100 text-slate-700">{format(job.sourceProvider)}</span>
+          {job.status !== 'ACTIVE' && (
+            <span
+              className={`badge ${
+                job.status === 'SAVED'
+                  ? 'bg-violet-50 text-violet-700'
+                  : job.status === 'EXPIRED'
+                    ? 'bg-amber-50 text-amber-800'
+                    : 'bg-red-50 text-red-700'
+              }`}
+            >
+              {format(job.status)}
+            </span>
+          )}
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
+
+      {/* Metadata pills */}
+      <div className="mt-3.5 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-600">
         {job.location && (
-          <span className="flex items-center gap-1">
-            <MapPin size={14} />
+          <span className="inline-flex items-center gap-1">
+            <MapPin size={13} className="text-slate-400" />
             {job.location}
           </span>
         )}
-        <span>{experience(job)}</span>
-        <span>{salary}</span>
-        {job.workArrangement && <span>{format(job.workArrangement)}</span>}
-        {job.employmentType && <span>{format(job.employmentType)}</span>}
-      </div>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-        <span className="text-xs text-slate-500">
-          Discovered {new Date(job.firstDiscoveredAt).toLocaleDateString()}
+        <span className="inline-flex items-center gap-1">
+          <BriefcaseBusiness size={13} className="text-slate-400" />
+          {experience(job)}
         </span>
-        <div className="flex items-center gap-2">
+        {salary && (
+          <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+            <Wallet size={13} className="text-slate-400" />
+            {salary}
+          </span>
+        )}
+        {job.workArrangement && (
+          <span className="inline-flex items-center gap-1">{format(job.workArrangement)}</span>
+        )}
+        {job.employmentType && (
+          <span className="inline-flex items-center gap-1">{format(job.employmentType)}</span>
+        )}
+      </div>
+
+      {/* Top skills preview */}
+      {skills.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {skills.slice(0, 5).map((skill) => (
+            <span
+              key={skill}
+              className="rounded-md bg-blue-50/70 px-2 py-0.5 text-[11px] font-medium text-blue-700"
+            >
+              {skill}
+            </span>
+          ))}
+          {skills.length > 5 && (
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">
+              +{skills.length - 5} more
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Action footer */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5">
+        <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+          <Clock size={12} />
+          Discovered {formatRelativeTime(job.firstDiscoveredAt)}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
           {job.status !== 'SAVED' && (
             <button
-              className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700"
+              type="button"
+              disabled={isUpdating}
+              className="button-ghost !px-2.5 !py-1.5 text-xs"
               onClick={() => onStatus('SAVED')}
+              title="Save job"
             >
+              {isUpdating ? (
+                <LoaderCircle size={13} className="animate-spin" />
+              ) : (
+                <Bookmark size={13} />
+              )}
               Save
             </button>
           )}
           <button
-            className="rounded-lg border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+            type="button"
+            disabled={isUpdating}
+            className="button-ghost !px-2.5 !py-1.5 text-xs hover:!bg-red-50 hover:!text-red-700"
+            onClick={() => onStatus('IRRELEVANT')}
+            title="Mark not relevant"
+          >
+            <EyeOff size={13} />
+            Skip
+          </button>
+          <a
+            className="button-ghost !px-2.5 !py-1.5 text-xs"
+            href={job.originalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open original listing"
+          >
+            <ExternalLink size={13} />
+            Original
+          </a>
+          <button
+            type="button"
+            className="button-secondary !border-blue-200 !px-2.5 !py-1.5 text-xs !text-blue-700 hover:!bg-blue-50"
             onClick={onDraft}
           >
-            Draft application
+            <FileText size={13} />
+            Draft
           </button>
           <button
-            className="rounded-lg border border-violet-200 px-3 py-1.5 text-xs font-semibold text-violet-700 hover:bg-violet-50"
+            type="button"
+            className="button-secondary !border-violet-200 !px-2.5 !py-1.5 text-xs !text-violet-700 hover:!bg-violet-50"
             onClick={onAutomate}
           >
             Assisted apply
           </button>
-          <button
-            className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-red-700"
-            onClick={() => onStatus('IRRELEVANT')}
-          >
-            Not relevant
-          </button>
-          <a
-            className="rounded-lg border px-3 py-1.5 text-xs font-semibold text-slate-600 hover:text-blue-700"
-            href={job.originalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Original <ExternalLink size={13} className="inline" />
-          </a>
-          <button className="button !px-3 !py-1.5 text-xs" onClick={onOpen}>
+          <button type="button" className="button !px-3 !py-1.5 text-xs" onClick={onOpen}>
             Details
           </button>
         </div>
@@ -1102,7 +1537,157 @@ function JobCard({
   );
 }
 
-function ApplicationDraftDialog({
+function SourceRow({ source }: { source: any }) {
+  const status = source.supportStatus.replaceAll('_', ' ').toLowerCase();
+  const dot =
+    source.supportStatus === 'FULLY_SUPPORTED'
+      ? 'bg-emerald-500'
+      : source.supportStatus === 'TEMPORARILY_UNAVAILABLE'
+        ? 'bg-red-500'
+        : 'bg-slate-400';
+  const tone =
+    source.supportStatus === 'FULLY_SUPPORTED'
+      ? 'bg-emerald-50 text-emerald-700'
+      : source.supportStatus === 'TEMPORARILY_UNAVAILABLE'
+        ? 'bg-red-50 text-red-700'
+        : 'bg-slate-100 text-slate-600';
+
+  return (
+    <div className="rounded-lg border border-slate-200/80 bg-white p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className={`h-2 w-2 rounded-full ${dot}`} />
+          <b className="text-xs text-slate-900">{format(source.provider)}</b>
+        </div>
+        <span className={`badge !text-[10px] ${tone}`}>{status}</span>
+      </div>
+      <p className="mt-1 text-xs text-slate-600">
+        {source.name}
+        {source.enabled ? ` · ${source.lastJobCount} listed` : ''}
+      </p>
+      {source.statusMessage && (
+        <p className="mt-1 text-[11px] text-slate-500">{source.statusMessage}</p>
+      )}
+      {source.lastError && <p className="mt-1 text-[11px] text-red-600">{source.lastError}</p>}
+    </div>
+  );
+}
+
+function JobDetailsDrawer({
+  job,
+  loading,
+  error,
+  onClose,
+  onDraft,
+  onStatus,
+}: {
+  job: Job | undefined;
+  loading: boolean;
+  error: Error | null;
+  onClose: () => void;
+  onDraft: () => void;
+  onStatus: (status: JobStatus) => void;
+}) {
+  return (
+    <Drawer
+      eyebrow="Job Details"
+      title={job?.title ?? 'Loading job…'}
+      subtitle={job?.companyName}
+      onClose={onClose}
+      footer={
+        job ? (
+          <>
+            <button
+              type="button"
+              className="button-danger mr-auto"
+              onClick={() => onStatus('IRRELEVANT')}
+            >
+              <EyeOff size={14} /> Mark irrelevant
+            </button>
+            <button type="button" className="button-secondary" onClick={() => onStatus('SAVED')}>
+              <Bookmark size={14} /> Save
+            </button>
+            <button type="button" className="button-secondary" onClick={onDraft}>
+              <FileText size={14} /> Draft application
+            </button>
+            <a
+              className="button"
+              href={job.applicationUrl ?? job.originalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open listing <ExternalLink size={14} />
+            </a>
+          </>
+        ) : undefined
+      }
+    >
+      {loading && <CardSkeleton rows={2} />}
+      {error && <AlertBanner tone="error" message={error.message} />}
+      {job && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200/80 bg-slate-50 p-4 text-sm sm:grid-cols-3">
+            <Detail label="Location" value={job.location} />
+            <Detail label="Experience" value={experience(job)} />
+            <Detail label="Work mode" value={format(job.workArrangement)} />
+            <Detail label="Employment" value={format(job.employmentType)} />
+            <Detail
+              label="Salary"
+              value={
+                job.minimumSalary == null && job.maximumSalary == null
+                  ? null
+                  : `${job.salaryCurrency ?? ''} ${job.minimumSalary ?? '?'} – ${job.maximumSalary ?? '?'} ${job.salaryPeriod ?? ''}`
+              }
+            />
+            <Detail
+              label="Published"
+              value={job.publishedAt ? new Date(job.publishedAt).toLocaleDateString() : null}
+            />
+            <Detail label="Source" value={format(job.sourceProvider)} />
+          </div>
+
+          {(job.requiredSkills.length > 0 || job.preferredSkills.length > 0) && (
+            <div>
+              <h3 className="mb-2 text-sm font-bold text-slate-900">Skills</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {[...job.requiredSkills, ...job.preferredSkills].map((skill) => (
+                  <span key={skill} className="badge bg-blue-50 text-blue-700">
+                    {skill}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {job.responsibilities?.length > 0 && (
+            <TextSection title="Responsibilities" items={job.responsibilities} />
+          )}
+          {job.requiredQualifications?.length > 0 && (
+            <TextSection title="Required qualifications" items={job.requiredQualifications} />
+          )}
+          {job.preferredQualifications?.length > 0 && (
+            <TextSection title="Preferred qualifications" items={job.preferredQualifications} />
+          )}
+          {job.applicationInstructions && (
+            <TextSection
+              title="Application instructions"
+              items={job.applicationInstructions.split('\n')}
+            />
+          )}
+
+          <div>
+            <h3 className="mb-2 text-sm font-bold text-slate-900">Full Description</h3>
+            <div className="whitespace-pre-wrap rounded-xl border border-slate-200/80 bg-white p-4 text-sm leading-6 text-slate-700">
+              {job.description || 'No description was provided by the source.'}
+            </div>
+          </div>
+        </div>
+      )}
+    </Drawer>
+  );
+}
+
+function ApplicationDraftDrawer({
   draft,
   loading,
   error,
@@ -1116,92 +1701,65 @@ function ApplicationDraftDialog({
   onCopy: () => void;
 }) {
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+    <Drawer
+      eyebrow="Review-Only Application Draft"
+      title={draft?.jobTitle ?? 'Preparing draft…'}
+      subtitle={draft?.companyName}
+      onClose={onClose}
+      footer={
+        draft ? (
+          <>
+            <button type="button" className="button" onClick={onCopy}>
+              <Copy size={14} /> Copy draft
+            </button>
+            {draft.applyLink && (
+              <a
+                className="button-secondary !text-blue-700"
+                href={draft.applyLink.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {draft.applyLink.label} <ExternalLink size={14} />
+              </a>
+            )}
+          </>
+        ) : undefined
+      }
     >
-      <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white p-6 shadow-2xl">
-        <div className="mb-6 flex items-start justify-between">
-          <div>
-            <p className="text-sm text-blue-600">Review-only application draft</p>
-            <h2 className="mt-1 text-2xl font-bold">{draft?.jobTitle ?? 'Preparing draft…'}</h2>
-            {draft && <p className="mt-1 text-slate-600">{draft.companyName}</p>}
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg border p-2 text-slate-500"
-            aria-label="Close application draft"
-          >
-            <X size={18} />
-          </button>
+      {loading && <CardSkeleton rows={2} />}
+      {error && <AlertBanner tone="error" message={error} />}
+      {draft && (
+        <div className="space-y-5">
+          <AlertBanner tone="info" message={draft.notice} />
+          <section>
+            <h3 className="mb-2 text-sm font-bold text-slate-900">Short summary</h3>
+            <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{draft.summary}</p>
+          </section>
+          <section>
+            <h3 className="mb-2 text-sm font-bold text-slate-900">Cover note draft</h3>
+            <p className="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
+              {draft.coverNote}
+            </p>
+          </section>
+          <section>
+            <h3 className="mb-2 text-sm font-bold text-slate-900">Gaps to check</h3>
+            {draft.gaps.length === 0 ? (
+              <p className="text-sm text-slate-600">No structured gaps detected.</p>
+            ) : (
+              <ul className="list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
+                {draft.gaps.map((gap, index) => (
+                  <li key={`${index}-${gap}`}>{gap}</li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-        {loading && <LoadingState />}
-        {error && (
-          <div
-            role="alert"
-            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-          >
-            {error}
-          </div>
-        )}
-        {draft && (
-          <div className="space-y-5">
-            <section className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
-              {draft.notice}
-            </section>
-            <section>
-              <h3 className="mb-2 font-semibold">Short summary</h3>
-              <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
-                {draft.summary}
-              </p>
-            </section>
-            <section>
-              <h3 className="mb-2 font-semibold">Cover note draft</h3>
-              <p className="whitespace-pre-wrap rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm leading-6 text-slate-700">
-                {draft.coverNote}
-              </p>
-            </section>
-            <section>
-              <h3 className="mb-2 font-semibold">Gaps to check</h3>
-              {draft.gaps.length === 0 ? (
-                <p className="text-sm text-slate-600">No structured gaps detected.</p>
-              ) : (
-                <ul className="list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
-                  {draft.gaps.map((gap, index) => (
-                    <li key={`${index}-${gap}`}>{gap}</li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <section className="flex flex-wrap gap-2 border-t pt-4">
-              <button className="button" onClick={onCopy}>
-                Copy draft
-              </button>
-              {draft.applyLink ? (
-                <a
-                  className="rounded-lg border px-4 py-2 text-sm font-semibold text-blue-700"
-                  href={draft.applyLink.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {draft.applyLink.label} <ExternalLink size={15} className="inline" />
-                </a>
-              ) : (
-                <span className="rounded-lg border px-4 py-2 text-sm text-slate-500">
-                  No safe application URL was provided; open the original listing manually.
-                </span>
-              )}
-            </section>
-          </div>
-        )}
-      </aside>
-    </div>
+      )}
+    </Drawer>
   );
 }
 
-function ApplicationWorkflowDialog({
+function ApplicationWorkflowDrawer({
   workflow,
   loading,
   error,
@@ -1217,80 +1775,25 @@ function ApplicationWorkflowDialog({
   const fields = workflow.formSnapshot?.fields ?? [];
   const path = (action: string) => `/application-workflows/${workflow.id}/${action}`;
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white p-6 shadow-2xl">
-        <div className="mb-6 flex items-start justify-between">
-          <div>
-            <p className="text-sm text-violet-700">Approval-first browser workflow</p>
-            <h2 className="mt-1 text-2xl font-bold">Assisted application</h2>
-            <p className="mt-1 break-all text-sm text-slate-600">{workflow.targetUrl}</p>
-          </div>
+    <Drawer
+      eyebrow="Approval-First Browser Workflow"
+      title="Assisted Application"
+      subtitle={workflow.targetUrl}
+      onClose={onClose}
+      footer={
+        <>
           <button
-            onClick={onClose}
-            className="rounded-lg border p-2 text-slate-500"
-            aria-label="Close browser workflow"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="rounded-lg border border-violet-100 bg-violet-50 p-4 text-sm text-violet-950">
-          The application site is open in a local browser. Complete login and CAPTCHA challenges
-          yourself. This app does not collect passwords or bypass access controls.
-        </div>
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-          >
-            {error.message}
-          </div>
-        )}
-        {workflow.failureReason && (
-          <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-            {workflow.failureReason}
-          </p>
-        )}
-        <section className="mt-5">
-          <h3 className="font-semibold">Current form snapshot</h3>
-          {fields.length ? (
-            <div className="mt-3 space-y-2">
-              {fields.map((field: any, index: number) => (
-                <div
-                  key={`${field.name}-${index}`}
-                  className="rounded-lg border border-slate-200 p-3 text-sm"
-                >
-                  <b>{field.label || field.name || 'Unnamed field'}</b>
-                  <span className="ml-2 text-xs text-slate-500">
-                    {field.type}
-                    {field.required ? ' · required' : ''}
-                  </span>
-                  {field.value != null && (
-                    <p className="mt-1 break-words text-slate-600">{field.value || 'Empty'}</p>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-2 text-sm text-slate-500">
-              No application form fields were captured yet.
-            </p>
-          )}
-        </section>
-        <div className="mt-6 flex flex-wrap gap-2 border-t pt-4">
-          <button
-            className="rounded-lg border px-4 py-2 text-sm font-semibold"
+            type="button"
+            className="button-secondary"
             disabled={loading}
             onClick={() => onAction(path('capture'))}
           >
-            Refresh form snapshot
+            <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
+            Refresh snapshot
           </button>
           {['DRAFT', 'LOGIN_REQUIRED'].includes(workflow.status) && (
             <button
+              type="button"
               className="button"
               disabled={loading}
               onClick={() => onAction(path('request-approval'))}
@@ -1299,207 +1802,88 @@ function ApplicationWorkflowDialog({
             </button>
           )}
           {workflow.status === 'AWAITING_APPROVAL' && (
-            <button className="button" disabled={loading} onClick={() => onAction(path('approve'))}>
+            <button
+              type="button"
+              className="button"
+              disabled={loading}
+              onClick={() => onAction(path('approve'))}
+            >
               Approve exact form
             </button>
           )}
           {workflow.status === 'APPROVED' && (
-            <button className="button" disabled={loading} onClick={() => onAction(path('submit'))}>
+            <button
+              type="button"
+              className="button"
+              disabled={loading}
+              onClick={() => onAction(path('submit'))}
+            >
               Submit approved application
             </button>
           )}
           {!['SUBMITTED', 'CANCELLED'].includes(workflow.status) && (
             <button
-              className="rounded-lg px-4 py-2 text-sm text-red-700"
+              type="button"
+              className="button-danger"
               disabled={loading}
               onClick={() => onAction(path('cancel'))}
             >
               Cancel
             </button>
           )}
-        </div>
-        <p className="mt-3 text-xs text-slate-500">
-          Status: {String(workflow.status).replaceAll('_', ' ')}
-        </p>
-      </aside>
-    </div>
-  );
-}
-
-function SourceRow({ source }: { source: any }) {
-  const status = source.supportStatus.replaceAll('_', ' ').toLowerCase();
-  const tone =
-    source.supportStatus === 'FULLY_SUPPORTED'
-      ? 'bg-green-50 text-green-700'
-      : source.supportStatus === 'TEMPORARILY_UNAVAILABLE'
-        ? 'bg-red-50 text-red-700'
-        : 'bg-slate-100 text-slate-600';
-  return (
-    <div className="border-b border-slate-100 pb-3 last:border-0 last:pb-0">
-      <div className="flex items-center justify-between gap-2">
-        <b className="text-sm">{format(source.provider)}</b>
-        <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>
-          {status}
-        </span>
-      </div>
-      <p className="mt-1 text-xs text-slate-600">
-        {source.name}
-        {source.enabled ? ` · ${source.lastJobCount} listed` : ''}
-      </p>
-      {source.statusMessage && (
-        <p className="mt-1 text-xs text-slate-500">{source.statusMessage}</p>
-      )}
-      {source.lastError && <p className="mt-1 text-xs text-red-600">{source.lastError}</p>}
-    </div>
-  );
-}
-
-function JobDetails({
-  job,
-  loading,
-  error,
-  onClose,
-  onStatus,
-}: {
-  job: Job | undefined;
-  loading: boolean;
-  error: Error | null;
-  onClose: () => void;
-  onStatus: (status: JobStatus) => void;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+        </>
+      }
     >
-      <aside className="h-full w-full max-w-2xl overflow-y-auto bg-white p-6 shadow-2xl">
-        <div className="mb-6 flex items-start justify-between">
-          <div>
-            <p className="text-sm text-blue-600">Job details</p>
-            {job && (
-              <>
-                <h2 className="mt-1 text-2xl font-bold">{job.title}</h2>
-                <p className="mt-1 text-slate-600">{job.companyName}</p>
-              </>
-            )}
+      <div className="space-y-4">
+        <AlertBanner
+          tone="info"
+          message="The application site is open in a local browser. Complete login and CAPTCHA challenges yourself. This app never collects passwords or bypasses access controls."
+        />
+        {error && <AlertBanner tone="error" message={error.message} />}
+        {workflow.failureReason && <AlertBanner tone="warning" message={workflow.failureReason} />}
+        <section>
+          <div className="mb-2 flex items-center justify-between">
+            <h3 className="text-sm font-bold text-slate-900">Current form snapshot</h3>
+            <span className="badge bg-slate-100 text-slate-700">
+              {String(workflow.status).replaceAll('_', ' ')}
+            </span>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg border p-2 text-slate-500"
-            aria-label="Close details"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        {loading && <LoadingState />}
-        {error && (
-          <div role="alert" className="text-sm text-red-700">
-            {error.message}
-          </div>
-        )}
-        {job && (
-          <div className="space-y-5">
-            <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-sm">
-              <Detail label="Location" value={job.location} />
-              <Detail label="Experience" value={experience(job)} />
-              <Detail label="Work arrangement" value={format(job.workArrangement)} />
-              <Detail label="Employment type" value={format(job.employmentType)} />
-              <Detail
-                label="Salary"
-                value={
-                  job.minimumSalary == null && job.maximumSalary == null
-                    ? null
-                    : `${job.salaryCurrency ?? ''} ${job.minimumSalary ?? '?'} – ${job.maximumSalary ?? '?'} ${job.salaryPeriod ?? ''}`
-                }
-              />
-              <Detail
-                label="Published"
-                value={job.publishedAt ? new Date(job.publishedAt).toLocaleDateString() : null}
-              />
-              <Detail label="Source" value={format(job.sourceProvider)} />
-            </div>
-            {(job.requiredSkills.length > 0 || job.preferredSkills.length > 0) && (
-              <div>
-                <h3 className="mb-2 font-semibold">Skills</h3>
-                <div className="flex flex-wrap gap-2">
-                  {[...job.requiredSkills, ...job.preferredSkills].map((skill) => (
-                    <span
-                      key={skill}
-                      className="rounded-full bg-blue-50 px-3 py-1 text-xs text-blue-700"
-                    >
-                      {skill}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            {job.responsibilities?.length > 0 && (
-              <TextSection title="Responsibilities" items={job.responsibilities} />
-            )}
-            {job.requiredQualifications?.length > 0 && (
-              <TextSection title="Required qualifications" items={job.requiredQualifications} />
-            )}
-            {job.preferredQualifications?.length > 0 && (
-              <TextSection title="Preferred qualifications" items={job.preferredQualifications} />
-            )}
-            {job.applicationInstructions && (
-              <TextSection
-                title="Application instructions"
-                items={job.applicationInstructions.split('\n')}
-              />
-            )}
-            <div>
-              <h3 className="mb-2 font-semibold">Description</h3>
-              <div className="whitespace-pre-wrap text-sm leading-6 text-slate-700">
-                {job.description || 'No description was provided by the source.'}
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2 border-t pt-4">
-              <a
-                className="button"
-                href={job.originalUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Original listing <ExternalLink size={15} />
-              </a>
-              {job.applicationUrl && job.applicationUrl !== job.originalUrl && (
-                <a
-                  className="rounded-lg border px-4 py-2 text-sm font-semibold"
-                  href={job.applicationUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
+          {fields.length ? (
+            <div className="space-y-2">
+              {fields.map((field: any, index: number) => (
+                <div
+                  key={`${field.name}-${index}`}
+                  className="rounded-lg border border-slate-200 p-3 text-sm"
                 >
-                  Application page <ExternalLink size={15} className="inline" />
-                </a>
-              )}
-              <button
-                className="rounded-lg border px-4 py-2 text-sm font-semibold"
-                onClick={() => onStatus('SAVED')}
-              >
-                Save
-              </button>
-              <button
-                className="rounded-lg border px-4 py-2 text-sm font-semibold text-red-700"
-                onClick={() => onStatus('IRRELEVANT')}
-              >
-                Mark irrelevant
-              </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <b className="text-slate-900">{field.label || field.name || 'Unnamed field'}</b>
+                    <span className="text-xs text-slate-500">
+                      {field.type}
+                      {field.required ? ' · required' : ''}
+                    </span>
+                  </div>
+                  {field.value != null && (
+                    <p className="mt-1 break-words text-xs text-slate-600">
+                      {field.value || 'Empty'}
+                    </p>
+                  )}
+                </div>
+              ))}
             </div>
-          </div>
-        )}
-      </aside>
-    </div>
+          ) : (
+            <p className="text-sm text-slate-500">No application form fields captured yet.</p>
+          )}
+        </section>
+      </div>
+    </Drawer>
   );
 }
 
 function Detail({ label, value }: { label: string; value: string | null }) {
   return (
     <div>
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 font-medium">{value || 'Not provided'}</p>
+      <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">{label}</p>
+      <p className="mt-0.5 font-semibold text-slate-900">{value || 'Not provided'}</p>
     </div>
   );
 }
@@ -1507,32 +1891,13 @@ function Detail({ label, value }: { label: string; value: string | null }) {
 function TextSection({ title, items }: { title: string; items: string[] }) {
   return (
     <section>
-      <h3 className="mb-2 font-semibold">{title}</h3>
+      <h3 className="mb-2 text-sm font-bold text-slate-900">{title}</h3>
       <ul className="list-disc space-y-1 pl-5 text-sm leading-6 text-slate-700">
         {items.map((item, index) => (
           <li key={`${title}-${index}`}>{item}</li>
         ))}
       </ul>
     </section>
-  );
-}
-
-function LoadingState() {
-  return (
-    <div className="flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white p-8 text-sm text-slate-500">
-      <LoaderCircle size={18} className="animate-spin" />
-      Loading job discovery data…
-    </div>
-  );
-}
-
-function EmptyState({ title, description }: { title: string; description: string }) {
-  return (
-    <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
-      <BriefcaseBusiness className="mx-auto mb-3 text-slate-400" />
-      <h3 className="font-semibold">{title}</h3>
-      <p className="mx-auto mt-2 max-w-md text-sm text-slate-500">{description}</p>
-    </div>
   );
 }
 

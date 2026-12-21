@@ -14,6 +14,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { AlertBanner, PageHeader, RefreshButton } from './components/ui';
+
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
@@ -126,53 +128,50 @@ export function AutomationCenterDashboard() {
 
   return (
     <section className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="mb-2 flex items-center gap-2 text-sm font-medium text-blue-600">
-            <Bot size={16} /> End-to-End Orchestration
-          </p>
-          <h1 className="text-3xl font-bold tracking-tight">Automation Center</h1>
-          <p className="mt-2 text-slate-600">
-            Configure daily job-search automation modes, cost limits, prioritization rules,
-            monitoring, and scheduled reports. Submissions and outbound emails stay approval-gated.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {settingsQuery.data?.isPaused ? (
+      <PageHeader
+        eyebrow="End-to-End Orchestration"
+        eyebrowIcon={<Bot size={13} />}
+        title="Automation Center"
+        description="Configure daily job-search automation modes, cost limits, prioritization rules, monitoring, and scheduled reports. Submissions and outbound emails stay approval-gated."
+        actions={
+          <>
+            {settingsQuery.data?.isPaused ? (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+                onClick={() => mutate.mutate({ path: '/automation/resume' })}
+              >
+                <Play size={15} /> Resume
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+                onClick={() => mutate.mutate({ path: '/automation/pause' })}
+              >
+                <Pause size={15} /> Pause Automation
+              </button>
+            )}
             <button
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
-              onClick={() => mutate.mutate({ path: '/automation/resume' })}
+              type="button"
+              className="button"
+              disabled={settingsQuery.data?.isPaused || mutate.isPending}
+              onClick={() => mutate.mutate({ path: '/automation/runs', body: { trigger: 'MANUAL' } })}
             >
-              <Play size={15} /> Resume
+              <Play size={15} /> Run Now
             </button>
-          ) : (
-            <button
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
-              onClick={() => mutate.mutate({ path: '/automation/pause' })}
-            >
-              <Pause size={15} /> Pause Automation
-            </button>
-          )}
-          <button
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
-            disabled={settingsQuery.data?.isPaused || mutate.isPending}
-            onClick={() => mutate.mutate({ path: '/automation/runs', body: { trigger: 'MANUAL' } })}
-          >
-            <Play size={15} /> Run Now
-          </button>
-          <button
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            onClick={() => void refreshAll()}
-          >
-            <RefreshCw size={15} />
-          </button>
-        </div>
-      </div>
+            <RefreshButton
+              compact
+              isRefreshing={settingsQuery.isFetching || activityQuery.isFetching}
+              lastUpdated={activityQuery.dataUpdatedAt}
+              onClick={() => void refreshAll()}
+            />
+          </>
+        }
+      />
 
       {notice && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm text-blue-900">
-          {notice}
-        </div>
+        <AlertBanner tone="info" message={notice} onDismiss={() => setNotice('')} />
       )}
 
       {/* Sub-navigation */}
