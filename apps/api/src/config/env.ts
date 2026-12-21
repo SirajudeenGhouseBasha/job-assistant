@@ -27,6 +27,40 @@ const envSchema = z.object({
   ),
   JOB_MATCH_AI_PROVIDER: z.string().trim().min(1).default('openai-compatible'),
   JOB_MATCH_AI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(120_000).default(20_000),
+  GOOGLE_CLIENT_ID: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  GOOGLE_CLIENT_SECRET: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  GOOGLE_REDIRECT_URI: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().url().optional(),
+  ),
+  OAUTH_TOKEN_ENCRYPTION_KEY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(43).optional(),
+  ),
+  OUTREACH_FOLLOW_UP_DAYS: z.coerce.number().int().min(1).max(90).default(4),
+  BROWSER_AUTOMATION_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  BROWSER_AUTOMATION_HEADLESS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  BROWSER_AUTOMATION_ALLOWED_HOSTS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((host) => host.trim().toLowerCase())
+        .filter(Boolean),
+    ),
   JOB_MATCH_WEIGHTS: z
     .string()
     .default(
@@ -64,8 +98,14 @@ const envSchema = z.object({
   GREENHOUSE_BOARD_TOKENS: z.string().default(''),
   LEVER_SITES: z.string().default(''),
   ASHBY_BOARDS: z.string().default(''),
-  ADZUNA_APP_ID: z.preprocess((value) => (value === '' ? undefined : value), z.string().trim().min(1).optional()),
-  ADZUNA_APP_KEY: z.preprocess((value) => (value === '' ? undefined : value), z.string().trim().min(1).optional()),
+  ADZUNA_APP_ID: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
+  ADZUNA_APP_KEY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(1).optional(),
+  ),
   ADZUNA_COUNTRY: z.string().trim().length(2).default('in'),
   JOB_DISCOVERY_ENABLED: z
     .enum(['true', 'false'])

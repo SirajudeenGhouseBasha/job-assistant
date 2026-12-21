@@ -137,6 +137,45 @@ enum ApplicationChannelType {
   NONE
 }
 
+enum GmailAccountStatus {
+  CONNECTED
+  REAUTH_REQUIRED
+  REVOKED
+  DISCONNECTED
+}
+
+enum OutreachEmailType {
+  JOB_APPLICATION
+  RECRUITER_OUTREACH
+  HIRING_MANAGER_OUTREACH
+  FOLLOW_UP
+}
+
+enum OutreachEmailStatus {
+  DRAFT
+  AWAITING_APPROVAL
+  APPROVED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum EmailAttachmentType {
+  RESUME
+}
+
+enum ApplicationAutomationStatus {
+  DRAFT
+  LOGIN_REQUIRED
+  AWAITING_APPROVAL
+  APPROVED
+  RUNNING
+  SUBMITTED
+  FAILED
+  CANCELLED
+}
+
 model CandidateProfile {
   id                   String               @id @default(cuid())
   fullName             String?
@@ -163,6 +202,10 @@ model CandidateProfile {
   resumes              Resume[]
   jobMatchEvaluations  JobMatchEvaluation[]
   jobSearches          JobSearch[]
+  gmailAccount         GmailAccount?
+  emailCampaigns       EmailCampaign[]
+  outreachEmails       OutreachEmail[]
+  applicationWorkflows ApplicationWorkflow[]
 }
 
 model JobSource {
@@ -224,6 +267,8 @@ model Job {
   matchEvaluations        JobMatchEvaluation[]
   recruiterContacts       RecruiterContact[]
   applicationChannels     ApplicationChannel[]
+  outreachEmails          OutreachEmail[]
+  applicationWorkflows    ApplicationWorkflow[]
   createdAt               DateTime             @default(now())
   updatedAt               DateTime             @updatedAt
 
@@ -258,6 +303,8 @@ model Company {
   researches             CompanyResearch[]
   contacts               RecruiterContact[]
   applicationChannels    ApplicationChannel[]
+  outreachEmails         OutreachEmail[]
+  applicationWorkflows   ApplicationWorkflow[]
   researchJobs           ResearchJob[]
 
   @@index([researchStatus, lastResearchedAt])
@@ -298,6 +345,7 @@ model RecruiterContact {
   job                Job?                      @relation(fields: [jobId], references: [id], onDelete: SetNull)
   sources            ContactSource[]
   channels           ApplicationChannel[]
+  outreachEmails     OutreachEmail[]
 
   @@unique([companyId, identityKey])
   @@index([companyId, isIrrelevant, discoveredAt])
@@ -492,13 +540,159 @@ model Resume {
   category           ResumeCategory    @default(GENERAL)
   isActive           Boolean           @default(true)
   isDefault          Boolean           @default(false)
+  isApprovedForOutreach Boolean        @default(false)
   uploadedAt         DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
   candidateProfile   CandidateProfile  @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
   extraction         ResumeExtraction?
+  emailAttachments   EmailAttachment[]
 
   @@index([candidateProfileId, uploadedAt])
   @@index([candidateProfileId, isDefault])
+}
+
+model GmailAccount {
+  id                    String             @id @default(cuid())
+  candidateProfileId    String             @unique
+  email                 String
+  encryptedAccessToken  String             @db.Text
+  encryptedRefreshToken String?            @db.Text
+  accessTokenExpiresAt  DateTime?
+  scopes                String[]           @default([])
+  status                GmailAccountStatus @default(CONNECTED)
+  lastError             String?            @db.Text
+  lastSyncedAt          DateTime?
+  createdAt             DateTime           @default(now())
+  updatedAt             DateTime           @updatedAt
+  candidateProfile      CandidateProfile   @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([status, updatedAt])
+}
+
+model EmailCampaign {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  name               String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  emails             OutreachEmail[]
+
+  @@index([candidateProfileId, createdAt])
+}
+
+model OutreachEmail {
+  id                    String              @id @default(cuid())
+  candidateProfileId    String
+  campaignId            String?
+  jobId                 String
+  companyId             String?
+  recruiterContactId    String?
+  recipient             String
+  recipientSourceUrl    String?
+  recipientVerified     Boolean             @default(false)
+  subject               String
+  body                  String              @db.Text
+  emailType             OutreachEmailType
+  status                OutreachEmailStatus @default(DRAFT)
+  contentVersion        Int                 @default(1)
+  gmailMessageId        String?             @unique
+  gmailThreadId         String?
+  sentAt                DateTime?
+  failedAt              DateTime?
+  failureReason         String?             @db.Text
+  replyReceivedAt       DateTime?
+  conversationClosedAt  DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  candidateProfile      CandidateProfile    @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  campaign              EmailCampaign?      @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  job                   Job                 @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company               Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  recruiterContact      RecruiterContact?   @relation(fields: [recruiterContactId], references: [id], onDelete: SetNull)
+  attachments           EmailAttachment[]
+  approvals             EmailApproval[]
+  followUps             EmailFollowUp[]
+  sendAttempts          EmailSendAttempt[]
+
+  @@index([candidateProfileId, status, createdAt])
+  @@index([jobId, recipient, status])
+  @@index([gmailThreadId])
+}
+
+model EmailAttachment {
+  id              String              @id @default(cuid())
+  outreachEmailId String
+  resumeId        String
+  type            EmailAttachmentType @default(RESUME)
+  filename        String
+  mimeType        String
+  sizeBytes       Int
+  createdAt       DateTime            @default(now())
+  outreachEmail   OutreachEmail       @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+  resume          Resume              @relation(fields: [resumeId], references: [id], onDelete: Restrict)
+
+  @@unique([outreachEmailId, resumeId])
+}
+
+model EmailApproval {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  contentHash     String
+  approvedAt      DateTime      @default(now())
+  revokedAt       DateTime?
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@index([outreachEmailId, approvedAt])
+}
+
+model EmailFollowUp {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  sequence         Int
+  scheduledFor     DateTime
+  createdAt        DateTime      @default(now())
+  cancelledAt      DateTime?
+  generatedEmailId String?
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@unique([outreachEmailId, sequence])
+  @@index([scheduledFor, cancelledAt])
+}
+
+model EmailSendAttempt {
+  id              String        @id @default(cuid())
+  outreachEmailId String
+  attemptedAt     DateTime      @default(now())
+  completedAt     DateTime?
+  success         Boolean?
+  providerMessageId String?
+  error           String?       @db.Text
+  outreachEmail   OutreachEmail @relation(fields: [outreachEmailId], references: [id], onDelete: Cascade)
+
+  @@index([outreachEmailId, attemptedAt])
+}
+
+model ApplicationWorkflow {
+  id                 String                      @id @default(cuid())
+  candidateProfileId String
+  jobId              String
+  companyId          String?
+  targetUrl          String
+  targetHost         String
+  status             ApplicationAutomationStatus @default(DRAFT)
+  formSnapshot       Json?
+  approvalHash       String?
+  submittedAt        DateTime?
+  failureReason      String?                     @db.Text
+  createdAt          DateTime                    @default(now())
+  updatedAt          DateTime                    @updatedAt
+  candidateProfile   CandidateProfile            @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+  job                Job                         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  company            Company?                    @relation(fields: [companyId], references: [id], onDelete: SetNull)
+
+  @@index([candidateProfileId, status, createdAt])
+  @@index([jobId, targetHost])
 }
 
 model ResumeExtraction {

@@ -11,6 +11,8 @@ import { resumeRouter } from './modules/resumes/resume.routes.js';
 import { jobRouter } from './modules/jobs/job.routes.js';
 import { jobMatchingRouter } from './modules/job-matching/job-matching.routes.js';
 import { companyResearchRouter } from './modules/company-intelligence/company-research.routes.js';
+import { emailOutreachRouter } from './modules/email-outreach/email-outreach.routes.js';
+import { applicationAutomationRouter } from './modules/application-automation/application-automation.routes.js';
 
 export function createApp() {
   const app = express();
@@ -25,6 +27,8 @@ export function createApp() {
   app.use('/api/v1', jobRouter);
   app.use('/api/v1', jobMatchingRouter);
   app.use('/api/v1', companyResearchRouter);
+  app.use('/api/v1', emailOutreachRouter);
+  app.use('/api/v1', applicationAutomationRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 
