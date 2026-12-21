@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Bot,
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
@@ -28,6 +29,7 @@ import { EmailOutreachDashboard } from './EmailOutreachDashboard';
 import { GmailIntegrationSettings } from './GmailIntegrationSettings';
 import { JobApplicationsDashboard } from './JobApplicationsDashboard';
 import { ApplicationTrackerDashboard } from './ApplicationTrackerDashboard';
+import { AutomationCenterDashboard } from './AutomationCenterDashboard';
 
 declare namespace JSX {
   type Element = ReactNode;
@@ -48,6 +50,7 @@ type Tab =
   | 'outreach'
   | 'applications'
   | 'tracker'
+  | 'automation'
   | 'integrations';
 type Profile = Record<string, any> & {
   educations?: any[];
@@ -84,6 +87,7 @@ const navigation: { label: string; tab: Tab; icon: typeof LayoutDashboard }[] = 
   { label: 'Email Outreach', tab: 'outreach', icon: Mail },
   { label: 'Job Applications', tab: 'applications', icon: ClipboardCheck },
   { label: 'Application Tracker', tab: 'tracker', icon: Kanban },
+  { label: 'Automation Center', tab: 'automation', icon: Bot },
   { label: 'Email integrations', tab: 'integrations', icon: Settings },
 ];
 
@@ -175,6 +179,7 @@ function Page({
   if (tab === 'outreach') return <EmailOutreachDashboard />;
   if (tab === 'applications') return <JobApplicationsDashboard />;
   if (tab === 'tracker') return <ApplicationTrackerDashboard />;
+  if (tab === 'automation') return <AutomationCenterDashboard />;
   if (tab === 'integrations') return <GmailIntegrationSettings />;
   return <Resumes profile={profile} invalidate={invalidate} />;
 }
