@@ -16,9 +16,11 @@ import {
   Layers,
   LoaderCircle,
   MapPin,
+  Puzzle,
   Radar,
   RefreshCw,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Wallet,
@@ -37,6 +39,8 @@ import {
   RefreshButton,
   formatRelativeTime,
 } from './components/ui';
+import { ExtensionPanelDrawer } from './components/ExtensionPanel';
+import { SourcesManagerDrawer } from './components/SourcesManagerDrawer';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
@@ -56,6 +60,9 @@ type Job = {
   workArrangement: string | null;
   employmentType: string | null;
   sourceProvider: string;
+  discoveryMethod?: 'BACKEND_API' | 'BROWSER_EXTENSION' | 'MANUAL_IMPORT';
+  verificationStatus?: 'VERIFIED' | 'UNVERIFIED' | 'STALE' | 'EXPIRED';
+  exclusionReasons?: string[];
   originalUrl: string;
   applicationUrl: string | null;
   firstDiscoveredAt: string;
@@ -242,6 +249,8 @@ export function JobsDashboard() {
   const [applicationDraftError, setApplicationDraftError] = useState('');
   const [applicationWorkflow, setApplicationWorkflow] = useState<any | null>(null);
   const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [extensionOpen, setExtensionOpen] = useState(false);
 
   const client = useQueryClient();
   const jobsQuery = useQuery({
@@ -550,6 +559,22 @@ export function JobsDashboard() {
         description="Search configured public job boards, inspect live source health, rank opportunities against your profile, and prepare approval-first applications."
         actions={
           <>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setSourcesOpen(true)}
+            >
+              <Settings2 size={15} />
+              Manage sources
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setExtensionOpen(true)}
+            >
+              <Puzzle size={15} />
+              Extension
+            </button>
             <RefreshButton
               onClick={() => void refresh()}
               isRefreshing={isAnyRefreshing}
@@ -1303,6 +1328,8 @@ export function JobsDashboard() {
           onAction={(path) => assistedApplication.mutate({ path })}
         />
       )}
+      {sourcesOpen && <SourcesManagerDrawer onClose={() => setSourcesOpen(false)} />}
+      {extensionOpen && <ExtensionPanelDrawer onClose={() => setExtensionOpen(false)} />}
     </section>
   );
 }
@@ -1461,6 +1488,17 @@ function JobCard({
             </span>
           )}
           <span className="badge bg-slate-100 text-slate-700">{format(job.sourceProvider)}</span>
+          {job.discoveryMethod === 'BROWSER_EXTENSION' && (
+            <span className="badge bg-indigo-50 text-indigo-700">Extension</span>
+          )}
+          {job.exclusionReasons && job.exclusionReasons.length > 0 && (
+            <span
+              className="badge bg-amber-50 text-amber-800"
+              title={job.exclusionReasons.join(' · ')}
+            >
+              Filtered: {job.exclusionReasons[0]}
+            </span>
+          )}
           {job.status !== 'ACTIVE' && (
             <span
               className={`badge ${

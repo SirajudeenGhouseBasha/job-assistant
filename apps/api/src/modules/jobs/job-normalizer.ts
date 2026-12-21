@@ -32,6 +32,9 @@ export type NormalizedJob = {
   publishedAt: Date | null;
   sourceProvider: string;
   sourceId: string;
+  discoveryMethod: 'BACKEND_API' | 'BROWSER_EXTENSION' | 'MANUAL_IMPORT';
+  verificationStatus: 'VERIFIED' | 'UNVERIFIED' | 'STALE' | 'EXPIRED';
+  sourceLimitations: string[];
 };
 
 function safeUrl(value: string | null | undefined): string | null {
@@ -44,13 +47,19 @@ function safeUrl(value: string | null | undefined): string | null {
   }
 }
 
-function canonicalize(value: string): string | null {
+export function canonicalizeJobUrl(value: string): string | null {
   const parsed = safeUrl(value);
   if (!parsed) return null;
   const url = new URL(parsed);
   url.hash = '';
   for (const key of [...url.searchParams.keys()]) {
-    if (/^(utm_.+|source|ref|gh_src)$/i.test(key)) url.searchParams.delete(key);
+    if (
+      /^(utm_.+|source|ref|refId|gh_src|trk|trackingId|currentJobId|jk|fccid|src|sid|sp|advn|vjs)$/i.test(
+        key,
+      )
+    ) {
+      url.searchParams.delete(key);
+    }
   }
   url.pathname = url.pathname.replace(/\/+$/, '') || '/';
   return url.toString().replace(/\/$/, '');
@@ -122,10 +131,13 @@ export class JobNormalizer {
       employmentType: employmentType(raw.employmentType),
       originalUrl,
       applicationUrl,
-      canonicalUrl: canonicalize(originalUrl),
+      canonicalUrl: canonicalizeJobUrl(originalUrl),
       publishedAt: parseDate(raw.publishedAt),
       sourceProvider: source.provider,
       sourceId: source.id,
+      discoveryMethod: raw.discoveryMethod ?? 'BACKEND_API',
+      verificationStatus: raw.verificationStatus ?? 'VERIFIED',
+      sourceLimitations: [...new Set((raw.sourceLimitations ?? []).map(toPlainText).filter(Boolean))],
     };
   }
 }

@@ -205,3 +205,83 @@ export type JobPriorityTier = z.infer<typeof jobPriorityTierSchema>;
 
 export const reportPeriodSchema = z.enum(['DAILY', 'WEEKLY', 'MONTHLY']);
 export type ReportPeriod = z.infer<typeof reportPeriodSchema>;
+
+export const jobDiscoveryMethodSchema = z.enum([
+  'BACKEND_API',
+  'BROWSER_EXTENSION',
+  'MANUAL_IMPORT',
+]);
+export type JobDiscoveryMethod = z.infer<typeof jobDiscoveryMethodSchema>;
+
+export const jobVerificationStatusSchema = z.enum([
+  'VERIFIED',
+  'UNVERIFIED',
+  'STALE',
+  'EXPIRED',
+]);
+export type JobVerificationStatus = z.infer<typeof jobVerificationStatusSchema>;
+
+export const jobSourceOriginSchema = z.enum(['ENV', 'USER', 'CATALOG']);
+export type JobSourceOrigin = z.infer<typeof jobSourceOriginSchema>;
+
+export const extensionPortalSchema = z.enum([
+  'LINKEDIN',
+  'NAUKRI',
+  'INDEED',
+  'HIRIST',
+  'SHINE',
+  'GENERIC',
+]);
+export type ExtensionPortal = z.infer<typeof extensionPortalSchema>;
+
+export const portalCapabilityStatusSchema = z.enum([
+  'SUPPORTED',
+  'USER_ASSISTED',
+  'UNSUPPORTED',
+]);
+export type PortalCapabilityStatus = z.infer<typeof portalCapabilityStatusSchema>;
+
+export const extensionPortalCapabilitiesSchema = z.object({
+  portal: extensionPortalSchema,
+  label: z.string(),
+  hosts: z.array(z.string()),
+  discovery: portalCapabilityStatusSchema,
+  detailExtraction: portalCapabilityStatusSchema,
+  applicationPrep: portalCapabilityStatusSchema,
+  submissionAssist: portalCapabilityStatusSchema,
+  limitations: z.array(z.string()),
+  testedAgainst: z.enum(['CONTROLLED_FIXTURE', 'NOT_TESTED']),
+});
+export type ExtensionPortalCapabilities = z.infer<typeof extensionPortalCapabilitiesSchema>;
+
+export const extensionJobImportSchema = z.object({
+  sourceProvider: z.enum([
+    'LINKEDIN',
+    'NAUKRI',
+    'INDEED',
+    'HIRIST',
+    'SHINE',
+    'COMPANY_CAREERS',
+    'USER_SUPPLIED',
+  ]),
+  externalJobId: z.string().trim().max(200).nullable().optional(),
+  title: z.string().trim().min(2).max(240),
+  companyName: z.string().trim().min(1).max(200),
+  location: z.string().trim().max(200).nullable().optional(),
+  description: z.string().trim().max(50_000).optional().default(''),
+  workArrangement: z.enum(['REMOTE', 'HYBRID', 'ONSITE']).nullable().optional(),
+  employmentType: z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP']).nullable().optional(),
+  minimumExperience: z.number().min(0).max(80).nullable().optional(),
+  maximumExperience: z.number().min(0).max(80).nullable().optional(),
+  minimumSalary: z.number().min(0).max(1_000_000_000).nullable().optional(),
+  maximumSalary: z.number().min(0).max(1_000_000_000).nullable().optional(),
+  salaryCurrency: z.string().trim().length(3).nullable().optional(),
+  salaryPeriod: z.string().trim().max(40).nullable().optional(),
+  originalUrl: z.string().url().max(2_000),
+  applicationUrl: z.string().url().max(2_000).nullable().optional(),
+  publishedAt: z.string().datetime().nullable().optional(),
+  requiredSkills: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  preferredSkills: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+  sourceLimitations: z.array(z.string().trim().max(240)).max(10).optional(),
+});
+export type ExtensionJobImportInput = z.infer<typeof extensionJobImportSchema>;

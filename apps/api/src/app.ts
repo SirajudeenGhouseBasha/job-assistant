@@ -16,6 +16,7 @@ import { applicationAutomationRouter } from './modules/application-automation/ap
 import { jobApplicationRouter } from './modules/job-application/job-application.routes.js';
 import { applicationTrackerRouter } from './modules/application-tracker/application-tracker.routes.js';
 import { automationRouter } from './modules/automation/automation.routes.js';
+import { extensionRouter } from './modules/extension/extension.routes.js';
 
 export function createApp() {
   const app = express();
@@ -35,6 +36,7 @@ export function createApp() {
   app.use('/api/v1', jobApplicationRouter);
   app.use('/api/v1', applicationTrackerRouter);
   app.use('/api/v1', automationRouter);
+  app.use('/api/v1', extensionRouter);
   app.use(notFoundHandler);
   app.use(errorHandler);
 

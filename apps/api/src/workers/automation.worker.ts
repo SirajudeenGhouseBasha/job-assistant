@@ -9,10 +9,30 @@ import {
   getAutomationQueue,
   type AutomationQueueJobData,
 } from '../queues/automation.queue.js';
+import { AutomationOrchestrator } from '../modules/automation/automation.orchestrator.js';
 import { AutomationService } from '../modules/automation/automation.service.js';
+import { CompanyResearchService } from '../modules/company-intelligence/company-research.service.js';
+import { JobDiscoveryService } from '../modules/jobs/job-discovery.service.js';
 
 let worker: Worker<AutomationQueueJobData> | undefined;
-const service = new AutomationService({ enqueueWorkflow: enqueueAutomationWorkflow });
+const discoveryService = new JobDiscoveryService();
+const companyResearchService = new CompanyResearchService();
+const orchestrator = new AutomationOrchestrator({
+  discoverJobs: async () => {
+    const run = await prisma.discoveryRun.create({
+      data: { trigger: 'automation', status: 'QUEUED' },
+    });
+    const stats = await discoveryService.discover(run.id, { broadIngest: true });
+    return { discovered: stats.newJobs + stats.updatedJobs };
+  },
+  queueCompanyResearch: async (companyId: string) => {
+    await companyResearchService.queueResearch(companyId, false);
+  },
+});
+const service = new AutomationService({
+  orchestrator,
+  enqueueWorkflow: enqueueAutomationWorkflow,
+});
 
 async function handleScheduledTick() {
   const now = new Date();

@@ -449,9 +449,12 @@ export class JobDiscoveryService {
             const normalized = this.normalizer.normalize(raw, source);
             if (!normalized) continue;
             const searchableText = `${normalized.title}\n${normalized.description}`;
-            if (!matchesSearchCriteria(normalized, criteria) || !matchesCandidateExperience(normalized, profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears))) continue;
-            if (!matchesProfileSkillSignal(searchableText, profileSkillTerms)) continue;
-            stats.matchedListings += 1;
+            const isProfileMatch =
+              matchesSearchCriteria(normalized, criteria) &&
+              matchesCandidateExperience(normalized, profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears)) &&
+              matchesProfileSkillSignal(searchableText, profileSkillTerms);
+            if (!isProfileMatch && overrides.broadIngest === false) continue;
+            if (isProfileMatch) stats.matchedListings += 1;
             const stored = await this.storage.store(normalized);
             if (stored.kind === 'created') stats.newJobs += 1;
             else stats.updatedJobs += 1;

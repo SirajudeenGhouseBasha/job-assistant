@@ -43,16 +43,26 @@ export class JobRelevanceService {
     };
 
     const scored = candidates
-      .flatMap((job) => {
+      .map((job) => {
         const relevance = scoreListing(job, relevanceProfile);
-        return relevance.isHardMismatch ? [] : [{ job, relevance }];
+        const exclusionReasons: string[] = [];
+        if (relevance.isHardMismatch && relevance.mismatchReason) {
+          exclusionReasons.push(relevance.mismatchReason);
+        }
+        return { job, relevance, exclusionReasons };
       })
-      .sort((left, right) => right.relevance.score - left.relevance.score || left.job.id.localeCompare(right.job.id));
+      .sort((left, right) => {
+        // Put non-excluded recommendations ahead of hard mismatches, keeping complete catalogue visible.
+        if (left.relevance.isHardMismatch !== right.relevance.isHardMismatch) {
+          return left.relevance.isHardMismatch ? 1 : -1;
+        }
+        return right.relevance.score - left.relevance.score || left.job.id.localeCompare(right.job.id);
+      });
 
     const total = scored.length;
     const page = scored.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
     return {
-      data: page.map(({ job, relevance }) => ({ ...job, relevance })),
+      data: page.map(({ job, relevance, exclusionReasons }) => ({ ...job, relevance, exclusionReasons })),
       pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) },
     };
   }

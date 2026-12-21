@@ -10,7 +10,7 @@ import { JobApplicationDraftService } from './job-application-draft.service.js';
 import { JobRelevanceService } from './job-relevance.service.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
 import { JobSearchService } from './job-search.service.js';
-import { historyQuerySchema, jobIdSchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema } from './job.schemas.js';
+import { historyQuerySchema, jobIdSchema, jobListQuerySchema, jobSearchCriteriaSchema, jobStatusSchema, createJobSourceSchema, toggleJobSourceSchema } from './job.schemas.js';
 
 export const jobRouter = Router();
 const registry = new JobSourceRegistryService();
@@ -55,6 +55,7 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
     });
   }
   if (query.source?.length) conditions.push({ sourceProvider: { in: query.source } });
+  if (query.discoveryMethod?.length) conditions.push({ discoveryMethod: { in: query.discoveryMethod } });
   if (query.skills?.length) {
     conditions.push({
       OR: [
@@ -211,6 +212,31 @@ jobRouter.get('/jobs/sources', asyncHandler(async (_request, response) => {
   await registry.syncConfiguredSources();
   const sources = await prisma.jobSource.findMany({ orderBy: [{ provider: 'asc' }, { name: 'asc' }] });
   response.status(200).json({ data: sources });
+}));
+
+jobRouter.get('/jobs/sources/catalog', asyncHandler(async (_request, response) => {
+  response.status(200).json({ data: registry.getCatalog() });
+}));
+
+jobRouter.post('/jobs/sources', asyncHandler(async (request, response) => {
+  const input = createJobSourceSchema.parse(request.body);
+  const created = await registry.addOrEnableUserSource(input);
+  response.status(201).json({ data: created });
+}));
+
+jobRouter.patch('/jobs/sources/:id', asyncHandler(async (request, response) => {
+  const id = parseJobId(request.params.id);
+  const input = toggleJobSourceSchema.parse(request.body);
+  const existing = await prisma.jobSource.findUnique({ where: { id }, select: { id: true } });
+  if (!existing) throw new AppError(404, 'Job source not found.');
+  response.status(200).json({ data: await registry.toggleSource(id, input.enabled) });
+}));
+
+jobRouter.delete('/jobs/sources/:id', asyncHandler(async (request, response) => {
+  const id = parseJobId(request.params.id);
+  const removed = await registry.removeUserSource(id);
+  if (!removed) throw new AppError(404, 'Job source not found.');
+  response.status(200).json({ data: removed });
 }));
 
 jobRouter.get('/jobs/discovery/history', asyncHandler(async (request, response) => {

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Job Hunter</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div>
+        <strong>AI Job Hunter</strong>
+        <span class="sub">User-initiated assistant</span>
+      </div>
+      <span id="status-badge" class="badge off">Checking…</span>
+    </header>
+
+    <div id="notice" class="notice" hidden></div>
+
+    <section id="pair-panel" class="panel" hidden>
+      <label class="label">
+        API Base URL
+        <input id="api-url" class="input" value="http://localhost:3001/api/v1" />
+      </label>
+      <label class="label">
+        8-Character Pairing Code
+        <input id="pairing-code" class="input" placeholder="e.g. A1B2C3D4" maxlength="16" />
+      </label>
+      <button id="btn-pair" class="btn primary">Pair Extension</button>
+      <p class="hint">
+        Generate a pairing code inside <strong>Job Discovery → Extension</strong>. No cookies or
+        passwords are ever read.
+      </p>
+    </section>
+
+    <section id="main-panel" class="panel" hidden>
+      <p class="connected-line">Signed in as <strong id="profile-name">Candidate</strong></p>
+      <button id="btn-capture" class="btn primary">Capture Current Job</button>
+      <button id="btn-check" class="btn secondary">Check Duplicate & Match</button>
+      <button id="btn-prefill" class="btn secondary">Safe Pre-Fill Form (No Submit)</button>
+      <p class="hint">
+        All actions run only when you click. Sensitive declarations and submissions always stay
+        manual.
+      </p>
+      <button id="btn-unpair" class="btn link">Disconnect Extension</button>
+    </section>
+
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
