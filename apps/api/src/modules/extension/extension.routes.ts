@@ -5,6 +5,10 @@ import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import {
+  resolveCandidateProfileId,
+  type AuthenticatedRequest,
+} from '../auth/auth.middleware.js';
+import {
   AdapterHealthService,
   CURRENT_EXTENSION_VERSION,
   MIN_SUPPORTED_EXTENSION_VERSION,
@@ -63,7 +67,10 @@ const requireExtensionAuth = asyncHandler(
   },
 );
 
-async function currentCandidateId() {
+async function currentCandidateId(request?: AuthenticatedRequest) {
+  if (request) {
+    return resolveCandidateProfileId(request);
+  }
   const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
   if (!profile) {
     throw new AppError(409, 'Create a candidate profile before pairing the Chrome extension.');
@@ -82,8 +89,8 @@ extensionRouter.get(
 
 extensionRouter.get(
   '/extension/connections',
-  asyncHandler(async (_request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const [connections, events] = await Promise.all([
       authService.listConnections(candidateProfileId),
       extensionService.getRecentEvents(candidateProfileId, 20),
@@ -101,16 +108,16 @@ extensionRouter.get(
 
 extensionRouter.post(
   '/extension/pairing-code',
-  asyncHandler(async (_request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     response.status(201).json({ data: await authService.createPairingCode(candidateProfileId) });
   }),
 );
 
 extensionRouter.delete(
   '/extension/connections/:tokenId',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const tokenId = revokeTokenParamSchema.parse(request.params.tokenId);
     response.status(200).json({ data: await authService.revokeToken(candidateProfileId, tokenId) });
   }),
@@ -118,8 +125,8 @@ extensionRouter.delete(
 
 extensionRouter.post(
   '/extension/queue/handoff',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const input = extensionQueueHandoffSchema.parse(request.body);
     const result = await queueService.handoffJobToExtension(candidateProfileId, input.jobId);
     response.status(result.duplicate ? 200 : 201).json({ data: result });
@@ -337,8 +344,8 @@ extensionRouter.patch(
 
 extensionRouter.get(
   '/screening-questions',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const search = typeof request.query.search === 'string' ? request.query.search : undefined;
     const status = typeof request.query.status === 'string' && request.query.status
       ? (request.query.status as AnswerTrustLevel)
@@ -354,8 +361,8 @@ extensionRouter.get(
 
 extensionRouter.post(
   '/screening-questions',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const input = screeningQuestionSaveSchema.parse(request.body);
     response.status(201).json({ data: await questionBank.saveAnswer(candidateProfileId, input) });
   }),
@@ -363,8 +370,8 @@ extensionRouter.post(
 
 extensionRouter.patch(
   '/screening-questions/:id',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const id = revokeTokenParamSchema.parse(request.params.id);
     const input = screeningQuestionUpdateSchema.parse(request.body);
     response.status(200).json({
@@ -378,8 +385,8 @@ extensionRouter.patch(
 
 extensionRouter.post(
   '/screening-questions/:id/verify',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const id = revokeTokenParamSchema.parse(request.params.id);
     response.status(200).json({
       data: await questionBank.updateStatusOrAnswer(candidateProfileId, id, { action: 'VERIFIED' }),
@@ -389,8 +396,8 @@ extensionRouter.post(
 
 extensionRouter.post(
   '/screening-questions/:id/reject',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const id = revokeTokenParamSchema.parse(request.params.id);
     response.status(200).json({
       data: await questionBank.updateStatusOrAnswer(candidateProfileId, id, { action: 'REJECTED' }),
@@ -400,8 +407,8 @@ extensionRouter.post(
 
 extensionRouter.delete(
   '/screening-questions/:id',
-  asyncHandler(async (request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     const id = revokeTokenParamSchema.parse(request.params.id);
     response.status(200).json({ data: await questionBank.remove(candidateProfileId, id) });
   }),
@@ -434,8 +441,8 @@ extensionRouter.post(
 
 extensionRouter.get(
   '/extension/health',
-  asyncHandler(async (_request, response) => {
-    const candidateProfileId = await currentCandidateId();
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
+    const candidateProfileId = await currentCandidateId(request);
     response.status(200).json({
       data: await adapterHealth.getHealthSummary(candidateProfileId),
     });

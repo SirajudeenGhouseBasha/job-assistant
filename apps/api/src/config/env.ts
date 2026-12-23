@@ -64,6 +64,11 @@ const envSchema = z.object({
     (value) => (value === '' ? undefined : value),
     z.string().trim().min(24).optional(),
   ),
+  MULTI_TENANT_AUTH_REQUIRED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  AUTH_SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
   OUTREACH_FOLLOW_UP_DAYS: z.coerce.number().int().min(1).max(90).default(4),
   BROWSER_AUTOMATION_ENABLED: z
     .enum(['true', 'false'])

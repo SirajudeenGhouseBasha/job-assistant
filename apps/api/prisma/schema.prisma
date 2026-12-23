@@ -440,8 +440,66 @@ enum JobSourceOrigin {
   CATALOG
 }
 
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id                String           @id @default(cuid())
+  email             String           @unique
+  passwordHash      String
+  fullName          String?
+  status            UserStatus       @default(ACTIVE)
+  emailVerifiedAt   DateTime?
+  passwordChangedAt DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  candidateProfile  CandidateProfile?
+  sessions          UserSession[]
+  authTokens        AuthToken[]
+
+  @@index([status])
+}
+
+model UserSession {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime?
+  userAgent  String?
+  ipAddress  String?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AuthToken {
+  id         String           @id @default(cuid())
+  userId     String
+  purpose    AuthTokenPurpose
+  tokenHash  String           @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, expiresAt])
+}
+
 model CandidateProfile {
   id                   String               @id @default(cuid())
+  userId               String?              @unique
   fullName             String?
   email                String?              @unique
   phone                String?
@@ -459,6 +517,7 @@ model CandidateProfile {
   noticePeriodDays     Int?
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
+  user                 User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
   educations           Education[]
   workExperiences      WorkExperience[]
   skills               Skill[]

@@ -10,6 +10,11 @@ import {
   requireDashboardAuthIfEnabled,
   securityHeaders,
 } from './middleware/security.js';
+import {
+  attachUserAuth,
+  enforceMultiTenantAuthIfEnabled,
+} from './modules/auth/auth.middleware.js';
+import { authRouter } from './modules/auth/auth.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { candidateRouter } from './modules/candidate/candidate.routes.js';
 import { resumeRouter } from './modules/resumes/resume.routes.js';
@@ -29,7 +34,7 @@ export function createApp() {
 
   app.use(pinoHttp({ logger }));
   app.use(securityHeaders);
-  app.use(cors({ origin: env.WEB_ORIGIN }));
+  app.use(cors({ origin: env.WEB_ORIGIN, credentials: true }));
   app.use(express.json({ limit: '1mb' }));
 
   const authLimiter = createRateLimiter({
@@ -45,9 +50,12 @@ export function createApp() {
   app.use('/api/v1/extension/pair', authLimiter);
   app.use('/api/v1/extension/token/refresh', authLimiter);
   app.use('/api/v1', apiLimiter);
+  app.use('/api/v1', attachUserAuth);
   app.use('/api/v1', requireDashboardAuthIfEnabled);
+  app.use('/api/v1', enforceMultiTenantAuthIfEnabled);
 
   app.use('/api/v1', healthRouter);
+  app.use('/api/v1', authRouter);
   app.use('/api/v1', candidateRouter);
   app.use('/api/v1', resumeRouter);
   app.use('/api/v1', jobRouter);

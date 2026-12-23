@@ -20,16 +20,16 @@ export function detectFileType(buffer: Buffer): DetectedType {
 export class ResumeService {
   constructor(private readonly storage: ResumeStorage = new LocalResumeStorage()) {}
 
-  async list() {
-    const candidateProfileId = await this.profileId();
+  async list(scopedCandidateId?: string) {
+    const candidateProfileId = await this.profileId(scopedCandidateId);
     return prisma.resume.findMany({ where: { candidateProfileId }, include: { extraction: true }, orderBy: { uploadedAt: 'desc' } });
   }
 
-  async upload(file: Express.Multer.File) {
+  async upload(file: Express.Multer.File, scopedCandidateId?: string) {
     if (!file?.buffer?.length) throw new AppError(400, 'Select a resume file to upload.');
     if (file.size > MAX_FILE_BYTES) throw new AppError(413, 'Resume files must be 10 MB or smaller.');
     const detected = detectFileType(file.buffer);
-    const candidateProfileId = await this.profileId();
+    const candidateProfileId = await this.profileId(scopedCandidateId);
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     if (await prisma.resume.findUnique({ where: { sha256 } })) throw new AppError(409, 'An identical resume has already been uploaded.');
     const storageKey = `${randomUUID()}.${detected.extension}`;
@@ -40,7 +40,7 @@ export class ResumeService {
         data: { candidateProfileId, originalFilename, storageKey, fileType: detected.fileType, mimeType: detected.mimeType, sizeBytes: file.size, sha256, extraction: { create: {} } },
         include: { extraction: true },
       });
-      await this.extract(resume.id);
+      await this.extract(resume.id, candidateProfileId);
       return prisma.resume.findUniqueOrThrow({ where: { id: resume.id }, include: { extraction: true } });
     } catch (error) {
       await this.storage.remove(storageKey);
@@ -48,14 +48,14 @@ export class ResumeService {
     }
   }
 
-  async update(id: string, input: z.infer<typeof resumeUpdateSchema>) {
-    const resume = await this.ownedResume(id);
+  async update(id: string, input: z.infer<typeof resumeUpdateSchema>, scopedCandidateId?: string) {
+    const resume = await this.ownedResume(id, scopedCandidateId);
     if (input.isActive === false && resume.isDefault) throw new AppError(409, 'Choose another default resume before deactivating this one.');
     return prisma.resume.update({ where: { id }, data: input, include: { extraction: true } });
   }
 
-  async setDefault(id: string) {
-    const resume = await this.ownedResume(id);
+  async setDefault(id: string, scopedCandidateId?: string) {
+    const resume = await this.ownedResume(id, scopedCandidateId);
     if (!resume.isActive) throw new AppError(409, 'An inactive resume cannot be the default.');
     await prisma.$transaction([
       prisma.resume.updateMany({ where: { candidateProfileId: resume.candidateProfileId, isDefault: true }, data: { isDefault: false } }),
@@ -64,8 +64,8 @@ export class ResumeService {
     return prisma.resume.findUniqueOrThrow({ where: { id }, include: { extraction: true } });
   }
 
-  async extract(id: string) {
-    const resume = await this.ownedResume(id);
+  async extract(id: string, scopedCandidateId?: string) {
+    const resume = await this.ownedResume(id, scopedCandidateId);
     try {
       const result = await extractResumeContent(await this.storage.read(resume.storageKey), resume.fileType);
       await prisma.resumeExtraction.upsert({
@@ -80,24 +80,25 @@ export class ResumeService {
     return prisma.resume.findUniqueOrThrow({ where: { id }, include: { extraction: true } });
   }
 
-  async download(id: string) {
-    const resume = await this.ownedResume(id);
+  async download(id: string, scopedCandidateId?: string) {
+    const resume = await this.ownedResume(id, scopedCandidateId);
     return { resume, content: await this.storage.read(resume.storageKey) };
   }
 
-  async delete(id: string) {
-    const resume = await this.ownedResume(id);
+  async delete(id: string, scopedCandidateId?: string) {
+    const resume = await this.ownedResume(id, scopedCandidateId);
     await prisma.resume.delete({ where: { id } });
     await this.storage.remove(resume.storageKey);
   }
 
-  private async profileId() {
+  private async profileId(scopedCandidateId?: string) {
+    if (scopedCandidateId) return scopedCandidateId;
     const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
     if (!profile) throw new AppError(409, 'Create the candidate profile before managing resumes.');
     return profile.id;
   }
-  private async ownedResume(id: string) {
-    const candidateProfileId = await this.profileId();
+  private async ownedResume(id: string, scopedCandidateId?: string) {
+    const candidateProfileId = await this.profileId(scopedCandidateId);
     const resume = await prisma.resume.findUnique({ where: { id }, include: { extraction: true } });
     if (!resume || resume.candidateProfileId !== candidateProfileId) throw new AppError(404, 'Resume not found.');
     return resume;

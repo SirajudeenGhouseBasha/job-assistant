@@ -3,6 +3,10 @@ import { Router } from 'express';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
+import {
+  resolveCandidateProfileId,
+  type AuthenticatedRequest,
+} from '../auth/auth.middleware.js';
 import type { ExtractedFormField } from '../job-application/job-application.types.js';
 import {
   analyzeAssistantFormSchema,
@@ -63,13 +67,12 @@ applicationExecutionRouter.post(
 
 applicationExecutionRouter.post(
   '/application-execution/record-evidence',
-  asyncHandler(async (request, response) => {
+  asyncHandler(async (request: AuthenticatedRequest, response) => {
     const input = recordSubmissionEvidenceSchema.parse(request.body);
-    const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!candidate) throw new AppError(409, 'Create a candidate profile first.');
+    const candidateProfileId = await resolveCandidateProfileId(request);
     response.status(200).json({
       data: await service.recordSubmissionEvidence({
-        candidateProfileId: candidate.id,
+        candidateProfileId,
         ...input,
       }),
     });
