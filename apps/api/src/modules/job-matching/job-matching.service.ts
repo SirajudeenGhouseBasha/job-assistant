@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { MatchEvaluationStatus, Prisma } from '@prisma/client';
 
 import { env } from '../../config/env.js';
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
@@ -786,7 +787,7 @@ export class JobMatchingService {
   }
 
   private async currentCandidate() {
-    const candidate = await prisma.candidateProfile.findFirst({ include: candidateInclude });
+    const candidate = await resolveScopedCandidateProfile({ include: candidateInclude });
     if (!candidate) throw new AppError(409, 'Create a candidate profile before evaluating jobs.');
     return { candidate, version: profileVersion(candidate) };
   }

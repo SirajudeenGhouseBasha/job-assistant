@@ -1,6 +1,7 @@
 import type { ReportPeriod } from '@prisma/client';
 import type { z } from 'zod';
 
+import { resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { AiUsageService } from './ai-usage.service.js';
@@ -14,7 +15,10 @@ export interface AutomationServiceDeps {
   reportService?: AutomationReportService;
   aiUsageService?: AiUsageService;
   prioritizer?: JobPrioritizer;
-  enqueueWorkflow?: (workflowRunId: string) => Promise<string | undefined>;
+  enqueueWorkflow?: (
+    workflowRunId: string,
+    tenant?: { candidateProfileId?: string; userId?: string },
+  ) => Promise<string | undefined>;
 }
 
 export class AutomationService {
@@ -167,7 +171,9 @@ export class AutomationService {
     });
 
     if (this.enqueueWorkflow) {
-      const workerJobId = await this.enqueueWorkflow(run.id);
+      const workerJobId = await this.enqueueWorkflow(run.id, {
+        candidateProfileId: candidate.id,
+      });
       if (workerJobId) {
         return prisma.workflowRun.update({
           where: { id: run.id },
@@ -203,7 +209,9 @@ export class AutomationService {
     });
 
     if (this.enqueueWorkflow) {
-      const workerJobId = await this.enqueueWorkflow(retried.id);
+      const workerJobId = await this.enqueueWorkflow(retried.id, {
+        candidateProfileId: candidate.id,
+      });
       if (workerJobId) {
         return prisma.workflowRun.update({
           where: { id: retried.id },
@@ -339,10 +347,7 @@ export class AutomationService {
   }
 
   private async candidate() {
-    const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!candidate) {
-      throw new AppError(409, 'Create a candidate profile before using the Automation Center.');
-    }
-    return candidate;
+    const id = await resolveScopedCandidateId();
+    return { id };
   }
 }

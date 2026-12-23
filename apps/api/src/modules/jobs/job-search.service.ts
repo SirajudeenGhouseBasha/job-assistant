@@ -1,5 +1,6 @@
 import { JobSearchMode, JobSearchStatus, Prisma } from '@prisma/client';
 
+import { resolveScopedCandidateId, resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { resumeSkillSignals } from './resume-skill-signals.js';
@@ -11,7 +12,7 @@ function asNumber(value: unknown) {
 
 export class JobSearchService {
   private async profileInput() {
-    const profile = await prisma.candidateProfile.findFirst({
+    const profile = await resolveScopedCandidateProfile({
       select: {
         id: true,
         professionalTitle: true,
@@ -99,18 +100,18 @@ export class JobSearchService {
   }
 
   async list() {
-    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!profile) return [];
+    const profileId = await resolveScopedCandidateId().catch(() => null);
+    if (!profileId) return [];
     return prisma.jobSearch.findMany({
-      where: { candidateProfileId: profile.id },
+      where: { candidateProfileId: profileId },
       orderBy: [{ generatedAt: 'desc' }, { sourceProvider: 'asc' }],
       take: 200,
     });
   }
 
   async markOpened(id: string) {
-    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    const search = await prisma.jobSearch.findFirst({ where: { id, candidateProfileId: profile?.id } });
+    const profileId = await resolveScopedCandidateId().catch(() => null);
+    const search = await prisma.jobSearch.findFirst({ where: { id, candidateProfileId: profileId ?? undefined } });
     if (!search) throw new AppError(404, 'Search not found.');
     if (search.mode !== JobSearchMode.EXTERNAL_LINK) throw new AppError(409, 'Only external searches can be opened this way.');
     return prisma.jobSearch.update({
@@ -120,11 +121,11 @@ export class JobSearchService {
   }
 
   async markAutomaticRun(retrievedCount: number, processedCount: number) {
-    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!profile) return;
+    const profileId = await resolveScopedCandidateId().catch(() => null);
+    if (!profileId) return;
     const now = new Date();
     await prisma.jobSearch.updateMany({
-      where: { candidateProfileId: profile.id, sourceProvider: 'ADZUNA', generatedAt: { gte: new Date(now.getTime() - 5 * 60_000) } },
+      where: { candidateProfileId: profileId, sourceProvider: 'ADZUNA', generatedAt: { gte: new Date(now.getTime() - 5 * 60_000) } },
       data: {
         status: JobSearchStatus.PROCESSED,
         lastExecutedAt: now,

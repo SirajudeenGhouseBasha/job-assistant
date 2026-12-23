@@ -3,6 +3,7 @@ import { Router } from 'express';
 
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
+import { resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import {
   resolveCandidateProfileId,
@@ -71,11 +72,7 @@ async function currentCandidateId(request?: AuthenticatedRequest) {
   if (request) {
     return resolveCandidateProfileId(request);
   }
-  const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-  if (!profile) {
-    throw new AppError(409, 'Create a candidate profile before pairing the Chrome extension.');
-  }
-  return profile.id;
+  return resolveScopedCandidateId();
 }
 
 // ---------- Public metadata & Dashboard pairing management ----------

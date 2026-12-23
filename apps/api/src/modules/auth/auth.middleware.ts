@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { env } from '../../config/env.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
+import { runWithTenantContext, resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import {
   AuthService,
@@ -78,6 +79,16 @@ export const attachUserAuth = asyncHandler(
           throw new AppError(403, 'Cross-site request blocked by CSRF origin policy.');
         }
         req.userAuth = auth;
+        runWithTenantContext(
+          {
+            userId: auth.userId,
+            candidateProfileId: auth.candidateProfileId,
+            sessionId: auth.sessionId,
+            source: 'session',
+          },
+          () => next(),
+        );
+        return;
       }
     }
     next();
@@ -146,12 +157,5 @@ export async function resolveCandidateProfileId(req: AuthenticatedRequest): Prom
   if (req.userAuth) {
     return req.userAuth.candidateProfileId;
   }
-  if (env.MULTI_TENANT_AUTH_REQUIRED) {
-    throw new AppError(401, 'Authentication required. Please sign in.');
-  }
-  const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-  if (!profile) {
-    throw new AppError(409, 'Create a candidate profile first.');
-  }
-  return profile.id;
+  return resolveScopedCandidateId();
 }

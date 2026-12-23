@@ -1,3 +1,4 @@
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { normalizeSkill } from './job-relevance.js';
@@ -82,7 +83,7 @@ export class JobApplicationDraftService {
     });
     if (!job) throw new AppError(404, 'Job not found.');
 
-    const profile = await prisma.candidateProfile.findFirst({
+    const profile = await resolveScopedCandidateProfile({
       select: {
         professionalTitle: true,
         currentDesignation: true,

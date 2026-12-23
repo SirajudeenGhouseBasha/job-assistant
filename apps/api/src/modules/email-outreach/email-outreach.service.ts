@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { OutreachEmailStatus, Prisma } from '@prisma/client';
 import { env } from '../../config/env.js';
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { ResumeService } from '../resumes/resume.service.js';
@@ -582,7 +583,7 @@ export class EmailOutreachService {
       throw new AppError(409, 'This email can no longer be edited.');
   }
   private async candidate() {
-    const candidate = await prisma.candidateProfile.findFirst({
+    const candidate = await resolveScopedCandidateProfile({
       include: { skills: { select: { name: true } } },
     });
     if (!candidate) throw new AppError(409, 'Create a candidate profile before creating outreach.');

@@ -220,7 +220,9 @@ describe('JobApplicationService approval and safety invariants', () => {
 
     const queued = await service.queueSubmit('app-1', { confirmSubmit: true, approvalHash: snapshotHash });
     expect(queued.status).toBe('SUBMITTING');
-    expect(enqueueTask).toHaveBeenCalledWith('SUBMIT', 'app-1', 'exec-1');
+    expect(enqueueTask).toHaveBeenCalledWith('SUBMIT', 'app-1', 'exec-1', {
+      candidateProfileId: 'cand-1',
+    });
   });
 
   it('allows manual resolution of SUBMISSION_UNCERTAIN without blind retry', async () => {

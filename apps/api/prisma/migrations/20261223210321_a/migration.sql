@@ -1,0 +1,8 @@
+-- RenameIndex
+ALTER INDEX "JobMatchEvaluation_candidateProfileId_profileVersion_category_s" RENAME TO "JobMatchEvaluation_candidateProfileId_profileVersion_catego_idx";
+
+-- RenameIndex
+ALTER INDEX "JobMatchEvaluation_candidateProfileId_profileVersion_eligibilit" RENAME TO "JobMatchEvaluation_candidateProfileId_profileVersion_eligib_idx";
+
+-- RenameIndex
+ALTER INDEX "RecruiterConversation_candidateProfileId_matchStatus_lastMessag" RENAME TO "RecruiterConversation_candidateProfileId_matchStatus_lastMe_idx";

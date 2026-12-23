@@ -2,6 +2,7 @@ import { JobStatus, Prisma } from '@prisma/client';
 import { Router } from 'express';
 
 import { AppError } from '../../lib/app-error.js';
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getJobQueueCounts, enqueueJobDiscovery, enqueueJobVerification } from './job-queue.service.js';
@@ -109,7 +110,7 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
   if (query.verifiedSince) conditions.push({ lastVerifiedAt: { gte: new Date(query.verifiedSince) } });
 
   if (query.status === JobStatus.ACTIVE && query.profileFilter) {
-    const profile = await prisma.candidateProfile.findFirst({
+    const profile = await resolveScopedCandidateProfile({
       select: {
         professionalTitle: true,
         totalExperienceYears: true,

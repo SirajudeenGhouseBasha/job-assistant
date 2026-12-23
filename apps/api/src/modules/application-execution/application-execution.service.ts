@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import type { CandidateSnapshot, ExtractedFormField } from '../job-application/job-application.types.js';
@@ -443,7 +444,7 @@ export class ApplicationExecutionService {
           where: { id: candidateProfileId },
           include: { educations: true, workExperiences: true, skills: true, jobPreference: true },
         })
-      : await prisma.candidateProfile.findFirst({
+      : await resolveScopedCandidateProfile({
           include: { educations: true, workExperiences: true, skills: true, jobPreference: true },
         });
     if (!profile) {

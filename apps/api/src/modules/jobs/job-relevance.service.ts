@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 import { scoreListing, type RelevanceProfile } from './job-relevance.js';
 import type { jobListQuerySchema } from './job.schemas.js';
@@ -13,7 +14,7 @@ const RELEVANCE_CANDIDATE_LIMIT = 200;
 export class JobRelevanceService {
   async rankedPage(where: Prisma.JobWhereInput, query: JobListQuery) {
     const [profile, candidates] = await Promise.all([
-      prisma.candidateProfile.findFirst({
+      resolveScopedCandidateProfile({
         select: {
           professionalTitle: true,
           currentDesignation: true,

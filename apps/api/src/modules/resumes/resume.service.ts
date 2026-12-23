@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 
+import { resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/app-error.js';
 import { LocalResumeStorage, type ResumeStorage } from './local-resume-storage.js';
@@ -92,10 +93,7 @@ export class ResumeService {
   }
 
   private async profileId(scopedCandidateId?: string) {
-    if (scopedCandidateId) return scopedCandidateId;
-    const profile = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!profile) throw new AppError(409, 'Create the candidate profile before managing resumes.');
-    return profile.id;
+    return resolveScopedCandidateId(scopedCandidateId);
   }
   private async ownedResume(id: string, scopedCandidateId?: string) {
     const candidateProfileId = await this.profileId(scopedCandidateId);

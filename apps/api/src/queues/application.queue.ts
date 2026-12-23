@@ -6,6 +6,8 @@ export type ApplicationQueueJobData = {
   action: 'PREPARE' | 'SUBMIT';
   applicationId: string;
   executionId: string;
+  candidateProfileId?: string;
+  userId?: string;
 };
 
 let queue: Queue<ApplicationQueueJobData> | undefined;
@@ -25,10 +27,17 @@ export async function enqueueApplicationTask(
   action: 'PREPARE' | 'SUBMIT',
   applicationId: string,
   executionId: string,
+  tenant?: { candidateProfileId?: string; userId?: string },
 ) {
   const job = await getApplicationQueue().add(
     action,
-    { action, applicationId, executionId },
+    {
+      action,
+      applicationId,
+      executionId,
+      ...(tenant?.candidateProfileId ? { candidateProfileId: tenant.candidateProfileId } : {}),
+      ...(tenant?.userId ? { userId: tenant.userId } : {}),
+    },
     {
       // Prepare tasks safely retry with exponential backoff.
       // Submit tasks NEVER auto-retry to prevent duplicate or uncertain submissions.

@@ -3,6 +3,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 
 import { env } from '../../config/env.js';
 import { AppError } from '../../lib/app-error.js';
+import { resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 
 type Field = { label: string; name: string; type: string; required: boolean; value: string | null };
@@ -272,13 +273,8 @@ export class ApplicationAutomationService {
     );
   }
   private async candidate() {
-    const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!candidate)
-      throw new AppError(
-        409,
-        'Create a candidate profile before starting an application workflow.',
-      );
-    return candidate;
+    const id = await resolveScopedCandidateId();
+    return { id };
   }
   private readonly publicFields = {
     id: true,
