@@ -421,8 +421,85 @@ enum ReportPeriod {
   MONTHLY
 }
 
+enum JobDiscoveryMethod {
+  BACKEND_API
+  BROWSER_EXTENSION
+  MANUAL_IMPORT
+}
+
+enum JobVerificationStatus {
+  VERIFIED
+  UNVERIFIED
+  STALE
+  EXPIRED
+}
+
+enum JobSourceOrigin {
+  ENV
+  USER
+  CATALOG
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum AuthTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model User {
+  id                String           @id @default(cuid())
+  email             String           @unique
+  passwordHash      String
+  fullName          String?
+  status            UserStatus       @default(ACTIVE)
+  emailVerifiedAt   DateTime?
+  passwordChangedAt DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  candidateProfile  CandidateProfile?
+  sessions          UserSession[]
+  authTokens        AuthToken[]
+
+  @@index([status])
+}
+
+model UserSession {
+  id         String    @id @default(cuid())
+  userId     String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime?
+  userAgent  String?
+  ipAddress  String?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model AuthToken {
+  id         String           @id @default(cuid())
+  userId     String
+  purpose    AuthTokenPurpose
+  tokenHash  String           @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, expiresAt])
+}
+
 model CandidateProfile {
   id                   String               @id @default(cuid())
+  userId               String?              @unique
   fullName             String?
   email                String?              @unique
   phone                String?
@@ -440,6 +517,7 @@ model CandidateProfile {
   noticePeriodDays     Int?
   createdAt            DateTime             @default(now())
   updatedAt            DateTime             @updatedAt
+  user                 User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
   educations           Education[]
   workExperiences      WorkExperience[]
   skills               Skill[]
@@ -462,26 +540,34 @@ model CandidateProfile {
   workflowRuns         WorkflowRun[]
   automationReports    AutomationReport[]
   aiUsageLogs          AiUsageLog[]
+  jobSources           JobSource[]
+  extensionPairingCodes ExtensionPairingCode[]
+  extensionTokens      ExtensionToken[]
+  extensionSyncEvents  ExtensionSyncEvent[]
 }
 
 model JobSource {
-  id            String                @id @default(cuid())
-  provider      String
-  name          String
-  config        Json
-  enabled       Boolean               @default(false)
-  supportStatus ProviderSupportStatus @default(NOT_CONFIGURED)
-  statusMessage String?
-  lastSyncedAt  DateTime?
-  lastError     String?               @db.Text
-  lastJobCount  Int                   @default(0)
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
-  listings      JobSourceListing[]
+  id                 String                @id @default(cuid())
+  provider           String
+  name               String
+  origin             JobSourceOrigin       @default(ENV)
+  candidateProfileId String?
+  config             Json
+  enabled            Boolean               @default(false)
+  supportStatus      ProviderSupportStatus @default(NOT_CONFIGURED)
+  statusMessage      String?
+  lastSyncedAt       DateTime?
+  lastError          String?               @db.Text
+  lastJobCount       Int                   @default(0)
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+  candidateProfile   CandidateProfile?     @relation(fields: [candidateProfileId], references: [id], onDelete: SetNull)
+  listings           JobSourceListing[]
 
   @@unique([provider, name])
   @@index([provider, enabled])
   @@index([supportStatus])
+  @@index([origin, enabled])
 }
 
 model Job {
@@ -512,7 +598,11 @@ model Job {
   applicationUrl          String?
   canonicalUrl            String?              @unique
   deduplicationKey        String               @unique
+  contentFingerprint      String?
   sourceProvider          String
+  discoveryMethod         JobDiscoveryMethod   @default(BACKEND_API)
+  verificationStatus      JobVerificationStatus @default(VERIFIED)
+  sourceLimitations       String[]             @default([])
   publishedAt             DateTime?
   firstDiscoveredAt       DateTime             @default(now())
   lastVerifiedAt          DateTime?
@@ -535,6 +625,8 @@ model Job {
   @@index([companyName, title])
   @@index([location])
   @@index([sourceProvider, publishedAt])
+  @@index([discoveryMethod, status])
+  @@index([contentFingerprint])
   @@index([workArrangement, employmentType])
   @@index([companyId, status])
 }
@@ -664,17 +756,20 @@ model ResearchJob {
 }
 
 model JobSourceListing {
-  id             String    @id @default(cuid())
-  sourceId       String
-  jobId          String
-  externalJobId  String?
-  originalUrl    String
-  isAvailable    Boolean   @default(true)
-  lastVerifiedAt DateTime  @default(now())
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-  source         JobSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
-  job            Job       @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  id              String             @id @default(cuid())
+  sourceId        String
+  jobId           String
+  externalJobId   String?
+  originalUrl     String
+  discoveryMethod JobDiscoveryMethod @default(BACKEND_API)
+  lastSeenTitle   String?
+  metadata        Json?
+  isAvailable     Boolean            @default(true)
+  lastVerifiedAt  DateTime           @default(now())
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  source          JobSource          @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+  job             Job                @relation(fields: [jobId], references: [id], onDelete: Cascade)
 
   @@unique([sourceId, jobId])
   @@index([sourceId, isAvailable])
@@ -1442,6 +1537,55 @@ model AiUsageLog {
 
   @@index([candidateProfileId, dateKey])
   @@index([module, dateKey])
+}
+
+model ExtensionPairingCode {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  codeHash           String           @unique
+  expiresAt          DateTime
+  consumedAt         DateTime?
+  createdAt          DateTime         @default(now())
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([candidateProfileId, expiresAt])
+}
+
+model ExtensionToken {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  label              String           @default("Chrome Extension")
+  tokenHash          String           @unique
+  refreshTokenHash   String           @unique
+  expiresAt          DateTime
+  refreshExpiresAt   DateTime
+  revokedAt          DateTime?
+  lastSeenAt         DateTime?
+  extensionVersion   String?
+  browserInfo        String?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([candidateProfileId, revokedAt])
+  @@index([expiresAt])
+}
+
+model ExtensionSyncEvent {
+  id                 String           @id @default(cuid())
+  candidateProfileId String
+  portal             String
+  eventType          String
+  idempotencyKey     String?          @unique
+  jobId              String?
+  status             String           @default("RECEIVED")
+  message            String?          @db.Text
+  metadata           Json?
+  createdAt          DateTime         @default(now())
+  candidateProfile   CandidateProfile @relation(fields: [candidateProfileId], references: [id], onDelete: Cascade)
+
+  @@index([candidateProfileId, createdAt])
+  @@index([portal, eventType])
 }
 
 model ResumeExtraction {

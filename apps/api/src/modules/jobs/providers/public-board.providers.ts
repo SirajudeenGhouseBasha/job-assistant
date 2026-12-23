@@ -244,13 +244,17 @@ export class AdzunaProvider implements JobSourceProvider {
       : fallbackSearches;
     const results = new Map<string, RawJob>();
 
+    const maxDaysOld = criteria.publishedSince
+      ? Math.max(1, Math.min(90, Math.ceil((Date.now() - new Date(criteria.publishedSince).getTime()) / 86_400_000)))
+      : 14;
+
     for (const { title, location } of searches.slice(0, 24)) {
       const params = new URLSearchParams({
         app_id: this.credentials.appId,
         app_key: this.credentials.appKey,
         what: title,
         results_per_page: '50',
-        max_days_old: '45',
+        max_days_old: String(maxDaysOld),
         sort_by: 'date',
         'content-type': 'application/json',
       });

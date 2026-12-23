@@ -1,7 +1,9 @@
 import { Worker, type Job } from 'bullmq';
 
 import { logger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { validateAndRunWorkerTenant } from '../lib/tenant-context.js';
 import {
   closeApplicationQueue,
   enqueueApplicationTask,
@@ -17,13 +19,25 @@ export async function startJobApplicationWorker() {
   worker = new Worker<ApplicationQueueJobData>(
     'application-processing',
     async (job: Job<ApplicationQueueJobData>) => {
-      if (job.data.action === 'PREPARE') {
-        return service.executePrepare(job.data.applicationId, job.data.executionId);
-      }
-      if (job.data.action === 'SUBMIT') {
-        return service.executeSubmit(job.data.applicationId, job.data.executionId);
-      }
-      throw new Error(`Unsupported application job action: ${String(job.data.action)}`);
+      return validateAndRunWorkerTenant(
+        { candidateProfileId: job.data.candidateProfileId, userId: job.data.userId },
+        async (tenant) => {
+          const app = await prisma.jobApplication.findUnique({
+            where: { id: job.data.applicationId },
+            select: { candidateProfileId: true },
+          });
+          if (!app || app.candidateProfileId !== tenant.candidateProfileId) {
+            throw new Error('Application worker tenant ownership check failed.');
+          }
+          if (job.data.action === 'PREPARE') {
+            return service.executePrepare(job.data.applicationId, job.data.executionId);
+          }
+          if (job.data.action === 'SUBMIT') {
+            return service.executeSubmit(job.data.applicationId, job.data.executionId);
+          }
+          throw new Error(`Unsupported application job action: ${String(job.data.action)}`);
+        },
+      );
     },
     { connection: redis, concurrency: 1 },
   );

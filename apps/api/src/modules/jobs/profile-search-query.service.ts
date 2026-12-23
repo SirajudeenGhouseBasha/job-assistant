@@ -170,6 +170,7 @@ function buildUrl(
       const params = [
         `keywords=${encodeURIComponent(variant.keywords)}`,
         `location=${encodeURIComponent(variant.location)}`,
+        'f_TPR=r86400',
         ...(experience ? [`f_E=${encodeURIComponent(experience)}`] : []),
         ...(variant.locationVariant === 'remote' ? ['f_WT=2'] : []),
       ].join('&');
@@ -178,18 +179,18 @@ function buildUrl(
     case 'NAUKRI': {
       const titleSlug = encodeURIComponent(slug([variant.title, ...variant.secondarySkills.slice(0, 2)].join(' ')));
       const citySlug = encodeURIComponent(slug(variant.locationVariant === 'remote' ? 'remote' : variant.location));
-      const params = `k=${encodeURIComponent(variant.keywords)}&l=${encodeURIComponent(variant.location)}`;
+      const params = `k=${encodeURIComponent(variant.keywords)}&l=${encodeURIComponent(variant.location)}&jobAge=1`;
       return `https://www.naukri.com/${titleSlug}-jobs-in-${citySlug}?${params}`;
     }
-    case 'INDEED': return `https://in.indeed.com/jobs?q=${keywords}&l=${location}&fromage=14`;
-    case 'GOOGLE': return `https://www.google.com/search?q=${encodeURIComponent(`${variant.keywords} jobs ${variant.location}`)}`;
+    case 'INDEED': return `https://in.indeed.com/jobs?q=${keywords}&l=${location}&fromage=1`;
+    case 'GOOGLE': return `https://www.google.com/search?q=${encodeURIComponent(`${variant.keywords} jobs ${variant.location}`)}&tbs=qdr:d`;
     case 'COMPANY_CAREERS': {
       const sites = ['site:jobs.lever.co', 'site:boards.greenhouse.io', 'site:jobs.ashbyhq.com'].join(' OR ');
       const companies = INDIA_CAREER_TARGETS.map((target) => `"${target.name}"`).join(' OR ');
       const query = `${variant.keywords} (${sites}) (${companies}) ${variant.location}`;
-      return `https://www.google.com/search?q=${encodeURIComponent(query)}`;
+      return `https://www.google.com/search?q=${encodeURIComponent(query)}&tbs=qdr:d`;
     }
-    case 'ADZUNA': return `https://www.adzuna.in/search?q=${keywords}&w=${location}`;
+    case 'ADZUNA': return `https://www.adzuna.in/search?q=${keywords}&w=${location}&max_days_old=1`;
   }
 }
 
@@ -233,6 +234,7 @@ export function generateProfileSearches(profile: ProfileSearchInput): GeneratedS
       minimumExperience: profile.preference?.minimumExperience ?? profile.totalExperienceYears,
       minimumSalaryLpa: profile.preference?.minimumSalaryLpa ?? profile.expectedCtcLpa,
       maximumSalaryLpa: profile.preference?.maximumSalaryLpa,
+      postedWithinHours: 24,
     };
     const query = [variant.title, ...displayPair].join(' + ');
     return {

@@ -3,16 +3,37 @@ import { Worker, type Job } from 'bullmq';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { validateAndRunWorkerTenant } from '../lib/tenant-context.js';
 import {
   closeAutomationQueue,
   enqueueAutomationWorkflow,
   getAutomationQueue,
   type AutomationQueueJobData,
 } from '../queues/automation.queue.js';
+import { AutomationOrchestrator } from '../modules/automation/automation.orchestrator.js';
 import { AutomationService } from '../modules/automation/automation.service.js';
+import { CompanyResearchService } from '../modules/company-intelligence/company-research.service.js';
+import { JobDiscoveryService } from '../modules/jobs/job-discovery.service.js';
 
 let worker: Worker<AutomationQueueJobData> | undefined;
-const service = new AutomationService({ enqueueWorkflow: enqueueAutomationWorkflow });
+const discoveryService = new JobDiscoveryService();
+const companyResearchService = new CompanyResearchService();
+const orchestrator = new AutomationOrchestrator({
+  discoverJobs: async () => {
+    const run = await prisma.discoveryRun.create({
+      data: { trigger: 'automation', status: 'QUEUED' },
+    });
+    const stats = await discoveryService.discover(run.id, { broadIngest: true });
+    return { discovered: stats.newJobs + stats.updatedJobs };
+  },
+  queueCompanyResearch: async (companyId: string) => {
+    await companyResearchService.queueResearch(companyId, false);
+  },
+});
+const service = new AutomationService({
+  orchestrator,
+  enqueueWorkflow: enqueueAutomationWorkflow,
+});
 
 async function handleScheduledTick() {
   const now = new Date();
@@ -36,7 +57,7 @@ async function handleScheduledTick() {
         idempotencyKey: key,
       },
     });
-    await enqueueAutomationWorkflow(run.id);
+    await enqueueAutomationWorkflow(run.id, { candidateProfileId: settings.candidateProfileId });
     const next = new Date(now.getTime() + 24 * 60 * 60_000);
     await prisma.automationSettings.update({
       where: { id: settings.id },
@@ -54,7 +75,24 @@ export async function startAutomationWorker() {
         return handleScheduledTick();
       }
       if (job.data.action === 'RUN_WORKFLOW' && job.data.workflowRunId) {
-        return service.executeRun(job.data.workflowRunId);
+        return validateAndRunWorkerTenant(
+          {
+            candidateProfileId: job.data.candidateProfileId,
+            userId: job.data.userId,
+            workflowId: job.data.workflowRunId,
+          },
+          async (tenant) => {
+            // Confirm workflow run belongs strictly to the validated tenant before execution.
+            const run = await prisma.workflowRun.findUnique({
+              where: { id: job.data.workflowRunId! },
+              select: { candidateProfileId: true },
+            });
+            if (!run || run.candidateProfileId !== tenant.candidateProfileId) {
+              throw new Error('Workflow tenant ownership check failed.');
+            }
+            return service.executeRun(job.data.workflowRunId!);
+          },
+        );
       }
       throw new Error(`Unsupported automation action: ${String(job.data.action)}`);
     },

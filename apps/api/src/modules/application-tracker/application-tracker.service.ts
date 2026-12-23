@@ -7,6 +7,7 @@ import type {
   StatusChangeSource,
 } from '@prisma/client';
 
+import { resolveScopedCandidateId, resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { GmailSyncService } from './gmail-sync.service.js';
@@ -652,7 +653,7 @@ export class ApplicationTrackerService {
       );
     }
 
-    const profile = await prisma.candidateProfile.findFirst({ select: { fullName: true } });
+    const profile = await resolveScopedCandidateProfile({ select: { fullName: true } });
     const jobTitle = reminder.application.job.title;
     const companyName = reminder.application.job.companyName;
     const subject = reminder.outreachEmail?.subject
@@ -989,11 +990,8 @@ export class ApplicationTrackerService {
   }
 
   private async candidate() {
-    const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!candidate) {
-      throw new AppError(409, 'Create a candidate profile before using the Application Tracker.');
-    }
-    return candidate;
+    const id = await resolveScopedCandidateId();
+    return { id };
   }
 
   private async ownedApp(id: string) {

@@ -16,9 +16,11 @@ import {
   Layers,
   LoaderCircle,
   MapPin,
+  Puzzle,
   Radar,
   RefreshCw,
   Search,
+  Settings2,
   SlidersHorizontal,
   Sparkles,
   Wallet,
@@ -37,6 +39,8 @@ import {
   RefreshButton,
   formatRelativeTime,
 } from './components/ui';
+import { ExtensionPanelDrawer } from './components/ExtensionPanel';
+import { SourcesManagerDrawer } from './components/SourcesManagerDrawer';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
 
@@ -56,9 +60,13 @@ type Job = {
   workArrangement: string | null;
   employmentType: string | null;
   sourceProvider: string;
+  discoveryMethod?: 'BACKEND_API' | 'BROWSER_EXTENSION' | 'MANUAL_IMPORT';
+  verificationStatus?: 'VERIFIED' | 'UNVERIFIED' | 'STALE' | 'EXPIRED';
+  exclusionReasons?: string[];
   originalUrl: string;
   applicationUrl: string | null;
   firstDiscoveredAt: string;
+  lastVerifiedAt: string | null;
   publishedAt: string | null;
   status: JobStatus;
   responsibilities: string[];
@@ -138,14 +146,16 @@ function listQuery(
   filters: Filters,
   page: number,
   verifiedSince: string | null,
-  sortBy: 'firstDiscoveredAt' | 'relevance',
+  sortBy: 'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance',
+  profileFilter: boolean,
 ) {
   const params = new URLSearchParams({
     page: String(page),
     pageSize: '15',
     status: filters.status,
+    profileFilter: String(profileFilter),
   });
-  if (sortBy === 'relevance') params.set('sortBy', 'relevance');
+  if (sortBy !== 'firstDiscoveredAt') params.set('sortBy', sortBy);
   if (filters.keyword) params.set('keyword', filters.keyword);
   if (filters.location) params.set('location', filters.location);
   if (filters.source) params.set('source', filters.source);
@@ -231,19 +241,23 @@ export function JobsDashboard() {
   const [notice, setNotice] = useState<{ tone: 'info' | 'success' | 'warning'; text: string } | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [verifiedSince, setVerifiedSince] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'relevance'>('firstDiscoveredAt');
+  const [latestRunTimestamp, setLatestRunTimestamp] = useState<string | null>(null);
+  const [profileFilter, setProfileFilter] = useState(false);
+  const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance'>('lastVerifiedAt');
   const [draftJobId, setDraftJobId] = useState<string | null>(null);
   const [applicationDraftResult, setApplicationDraftResult] = useState<ApplicationDraft | null>(null);
   const [applicationDraftError, setApplicationDraftError] = useState('');
   const [applicationWorkflow, setApplicationWorkflow] = useState<any | null>(null);
   const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [extensionOpen, setExtensionOpen] = useState(false);
 
   const client = useQueryClient();
   const jobsQuery = useQuery({
-    queryKey: ['jobs', filters, page, verifiedSince, sortBy],
-    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince, sortBy)}`),
-    refetchInterval: 15_000,
-    placeholderData: (prev) => prev,
+    queryKey: ['jobs', filters, page, verifiedSince, sortBy, profileFilter],
+    queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince, sortBy, profileFilter)}`),
+    refetchInterval: activeRunId ? 3_000 : 15_000,
+    staleTime: 0,
   });
   const statsQuery = useQuery({
     queryKey: ['job-stats'],
@@ -292,7 +306,8 @@ export function JobsDashboard() {
 
   const refresh = () =>
     Promise.all([
-      client.invalidateQueries({ queryKey: ['jobs'] }),
+      client.refetchQueries({ queryKey: ['jobs'], type: 'active' }),
+      client.invalidateQueries({ queryKey: ['job'] }),
       client.invalidateQueries({ queryKey: ['job-stats'] }),
       client.invalidateQueries({ queryKey: ['job-history'] }),
       client.invalidateQueries({ queryKey: ['job-sources'] }),
@@ -383,6 +398,7 @@ export function JobsDashboard() {
     setDraft(emptyFilters);
     setFilters(emptyFilters);
     setVerifiedSince(null);
+    setLatestRunTimestamp(null);
     setPage(1);
   };
 
@@ -400,7 +416,13 @@ export function JobsDashboard() {
       tone: trackedRun.status === 'FAILED' ? 'warning' : 'success',
       text: discoverySummary(trackedRun),
     });
-    setVerifiedSince(trackedRun.startedAt ?? trackedRun.createdAt);
+    if (trackedRun.status === 'COMPLETED' || trackedRun.status === 'PARTIAL') {
+      const ts = trackedRun.startedAt ?? trackedRun.createdAt;
+      setLatestRunTimestamp(ts);
+      setSortBy((current) => (current === 'relevance' ? current : 'lastVerifiedAt'));
+    }
+    setVerifiedSince(null);
+    setPage(1);
     setActiveRunId(null);
     void refresh();
   }, [activeRunId, trackedRun?.status]);
@@ -408,7 +430,8 @@ export function JobsDashboard() {
   const runFilteredSearch = (searchFilters: Filters) => {
     setPage(1);
     setFilters({ ...searchFilters });
-    setVerifiedSince(new Date().toISOString());
+    setVerifiedSince(null);
+    setLatestRunTimestamp(null);
     const criteria: Record<string, unknown> = {};
     if (searchFilters.keyword) criteria.keywords = splitList(searchFilters.keyword);
     if (searchFilters.skills) criteria.technologies = splitList(searchFilters.skills);
@@ -445,6 +468,38 @@ export function JobsDashboard() {
 
   const startAssistedApplication = (jobId: string) => {
     assistedApplication.mutate({ path: '/application-workflows', body: { jobId } });
+  };
+
+  const sendToExtensionQueue = async (jobId: string) => {
+    try {
+      const response = await fetch(`${API}/extension/queue/handoff`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setNotice({ tone: 'warning', text: body?.message ?? 'Could not queue job for extension.' });
+        return;
+      }
+      const data = body?.data;
+      setNotice({
+        tone: data?.extensionConnected ? 'success' : 'warning',
+        text:
+          data?.message ??
+          (data?.extensionConnected
+            ? 'Queued in Chrome Extension Side Panel.'
+            : 'Saved to queue, but no paired Chrome Extension is active.'),
+      });
+      if (!data?.extensionConnected) {
+        setExtensionOpen(true);
+      }
+    } catch (err) {
+      setNotice({
+        tone: 'warning',
+        text: err instanceof Error ? err.message : 'Could not reach backend to queue job.',
+      });
+    }
   };
 
   const copyApplicationDraft = async () => {
@@ -536,6 +591,22 @@ export function JobsDashboard() {
         description="Search configured public job boards, inspect live source health, rank opportunities against your profile, and prepare approval-first applications."
         actions={
           <>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setSourcesOpen(true)}
+            >
+              <Settings2 size={15} />
+              Manage sources
+            </button>
+            <button
+              type="button"
+              className="button-secondary"
+              onClick={() => setExtensionOpen(true)}
+            >
+              <Puzzle size={15} />
+              Extension
+            </button>
             <RefreshButton
               onClick={() => void refresh()}
               isRefreshing={isAnyRefreshing}
@@ -875,23 +946,51 @@ export function JobsDashboard() {
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                  sortBy === 'relevance'
-                    ? 'border-blue-300 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-                onClick={() => {
+            <div className="flex flex-wrap items-center gap-2">
+              {filters.status === 'ACTIVE' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setProfileFilter((prev) => !prev);
+                  }}
+                  aria-pressed={profileFilter}
+                  className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                    profileFilter
+                      ? 'border-blue-300 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                  title="Toggle strict title, skill, and seniority profile filtering on active jobs"
+                >
+                  <Sparkles size={12} className="mr-1 inline" />
+                  {profileFilter ? 'Profile match only' : 'Showing all active'}
+                </button>
+              )}
+              {latestRunTimestamp && !verifiedSince && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPage(1);
+                    setVerifiedSince(latestRunTimestamp);
+                  }}
+                  className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                >
+                  Show latest run only
+                </button>
+              )}
+              <select
+                aria-label="Sort opportunities"
+                value={sortBy}
+                onChange={(e) => {
                   setPage(1);
-                  setSortBy(sortBy === 'relevance' ? 'firstDiscoveredAt' : 'relevance');
+                  setSortBy(e.target.value as 'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance');
                 }}
-                aria-pressed={sortBy === 'relevance'}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-blue-500"
               >
-                <Sparkles size={13} className="mr-1 inline" />
-                {sortBy === 'relevance' ? 'Sorted by profile fit' : 'Sort by profile fit'}
-              </button>
+                <option value="lastVerifiedAt">Sort: Recently verified</option>
+                <option value="firstDiscoveredAt">Sort: Newly discovered</option>
+                <option value="relevance">Sort: Profile fit</option>
+              </select>
               <RefreshButton
                 compact
                 label="Refresh jobs"
@@ -936,6 +1035,7 @@ export function JobsDashboard() {
                   onOpen={() => setSelectedId(job.id)}
                   onDraft={() => openApplicationDraft(job.id)}
                   onAutomate={() => startAssistedApplication(job.id)}
+                  onExtension={() => void sendToExtensionQueue(job.id)}
                   onStatus={(status) => statusChange.mutate({ id: job.id, status })}
                 />
               ))}
@@ -1130,12 +1230,17 @@ export function JobsDashboard() {
               {railTab === 'links' && (
                 <div className="space-y-5">
                   <div>
-                    <h3 className="mb-1 text-xs font-bold uppercase tracking-wider text-slate-500">
-                      LinkedIn searches
-                    </h3>
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        LinkedIn searches
+                      </h3>
+                      <span className="badge bg-emerald-50 text-emerald-700 !text-[10px]">
+                        Past 24h
+                      </span>
+                    </div>
                     <p className="mb-3 text-[11px] text-slate-500">
-                      Opens LinkedIn directly in a new tab. Listings are never scraped without
-                      authorization.
+                      Filtered to postings from the last 24 hours. Opens LinkedIn directly in a new
+                      tab; listings are never scraped without authorization.
                     </p>
                     {searchQuery.isLoading ? (
                       <div className="skeleton h-20 w-full" />
@@ -1177,9 +1282,14 @@ export function JobsDashboard() {
                   </div>
 
                   <div className="border-t border-slate-100 pt-4">
-                    <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                      Other platform queries
-                    </h3>
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                        Other platform queries
+                      </h3>
+                      <span className="badge bg-emerald-50 text-emerald-700 !text-[10px]">
+                        Past 24h
+                      </span>
+                    </div>
                     {linkGroupsQuery.isLoading ? (
                       <div className="skeleton h-20 w-full" />
                     ) : (linkGroupsQuery.data ?? []).length === 0 ? (
@@ -1230,6 +1340,7 @@ export function JobsDashboard() {
           error={detailQuery.error as Error | null}
           onClose={() => setSelectedId(null)}
           onDraft={() => openApplicationDraft(selectedId)}
+          onExtension={() => void sendToExtensionQueue(selectedId)}
           onStatus={(status) => statusChange.mutate({ id: selectedId, status })}
         />
       )}
@@ -1251,6 +1362,8 @@ export function JobsDashboard() {
           onAction={(path) => assistedApplication.mutate({ path })}
         />
       )}
+      {sourcesOpen && <SourcesManagerDrawer onClose={() => setSourcesOpen(false)} />}
+      {extensionOpen && <ExtensionPanelDrawer onClose={() => setExtensionOpen(false)} />}
     </section>
   );
 }
@@ -1358,6 +1471,7 @@ function JobCard({
   onOpen,
   onDraft,
   onAutomate,
+  onExtension,
   onStatus,
 }: {
   job: Job;
@@ -1365,6 +1479,7 @@ function JobCard({
   onOpen: () => void;
   onDraft: () => void;
   onAutomate: () => void;
+  onExtension: () => void;
   onStatus: (status: JobStatus) => void;
 }) {
   const salary =
@@ -1409,6 +1524,17 @@ function JobCard({
             </span>
           )}
           <span className="badge bg-slate-100 text-slate-700">{format(job.sourceProvider)}</span>
+          {job.discoveryMethod === 'BROWSER_EXTENSION' && (
+            <span className="badge bg-indigo-50 text-indigo-700">Extension</span>
+          )}
+          {job.exclusionReasons && job.exclusionReasons.length > 0 && (
+            <span
+              className="badge bg-amber-50 text-amber-800"
+              title={job.exclusionReasons.join(' · ')}
+            >
+              Filtered: {job.exclusionReasons[0]}
+            </span>
+          )}
           {job.status !== 'ACTIVE' && (
             <span
               className={`badge ${
@@ -1475,6 +1601,9 @@ function JobCard({
         <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
           <Clock size={12} />
           Discovered {formatRelativeTime(job.firstDiscoveredAt)}
+          {job.lastVerifiedAt && (
+            <> · Verified {formatRelativeTime(job.lastVerifiedAt)}</>
+          )}
         </span>
         <div className="flex flex-wrap items-center gap-1.5">
           {job.status !== 'SAVED' && (
@@ -1528,6 +1657,14 @@ function JobCard({
           >
             Assisted apply
           </button>
+          <button
+            type="button"
+            className="button-secondary !border-emerald-200 !px-2.5 !py-1.5 text-xs !text-emerald-700 hover:!bg-emerald-50"
+            onClick={onExtension}
+          >
+            <Puzzle size={13} />
+            Apply with Extension
+          </button>
           <button type="button" className="button !px-3 !py-1.5 text-xs" onClick={onOpen}>
             Details
           </button>
@@ -1579,6 +1716,7 @@ function JobDetailsDrawer({
   error,
   onClose,
   onDraft,
+  onExtension,
   onStatus,
 }: {
   job: Job | undefined;
@@ -1586,6 +1724,7 @@ function JobDetailsDrawer({
   error: Error | null;
   onClose: () => void;
   onDraft: () => void;
+  onExtension: () => void;
   onStatus: (status: JobStatus) => void;
 }) {
   return (
@@ -1609,6 +1748,9 @@ function JobDetailsDrawer({
             </button>
             <button type="button" className="button-secondary" onClick={onDraft}>
               <FileText size={14} /> Draft application
+            </button>
+            <button type="button" className="button-secondary" onClick={onExtension}>
+              <Puzzle size={14} /> Apply with Extension
             </button>
             <a
               className="button"

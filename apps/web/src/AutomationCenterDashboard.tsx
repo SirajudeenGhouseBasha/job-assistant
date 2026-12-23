@@ -366,6 +366,24 @@ export function AutomationCenterDashboard() {
       {/* Activity & AI Cost Limits */}
       {tab === 'activity' && (
         <div className="space-y-4">
+          {activity?.integrations && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              {[
+                ['Extension', activity.integrations.extensionConnections > 0 ? `${activity.integrations.extensionConnections} paired` : 'Offline'],
+                ['Gmail', activity.integrations.gmailStatus],
+                ['Sources OK', `${activity.integrations.healthySources}/${activity.integrations.enabledSources}`],
+                ['Awaiting Approval', activity.integrations.awaitingApprovalApps ?? 0],
+                ['Uncertain / Manual', (activity.integrations.uncertainApps ?? 0) + (activity.integrations.manualActionApps ?? 0)],
+                ['Follow-Ups', activity.integrations.pendingFollowUps ?? 0],
+              ].map(([label, val]) => (
+                <div key={String(label)} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[11px] font-medium text-slate-500">{label}</p>
+                  <p className="mt-1 text-sm font-bold text-slate-900">{val}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               ['Running', summary.running ?? 0],

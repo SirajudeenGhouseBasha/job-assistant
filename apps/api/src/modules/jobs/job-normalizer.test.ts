@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { JobNormalizer } from './job-normalizer.js';
+import { canonicalizeJobUrl, JobNormalizer } from './job-normalizer.js';
 
 const source = { id: 'source-1', provider: 'GREENHOUSE', name: 'acme', config: { boardToken: 'acme' } };
 
@@ -37,5 +37,18 @@ describe('JobNormalizer', () => {
 
   it('rejects a listing without a safe original URL rather than inventing one', () => {
     expect(new JobNormalizer().normalize({ title: 'Engineer', companyName: 'Acme', originalUrl: 'javascript:alert(1)' }, source)).toBeNull();
+  });
+
+  it('preserves portal job identity params while stripping tracking parameters', () => {
+    const indeedA = canonicalizeJobUrl('https://in.indeed.com/viewjob?jk=aaa111&utm_source=x&trk=y');
+    const indeedB = canonicalizeJobUrl('https://in.indeed.com/viewjob?jk=bbb222&utm_source=x');
+    expect(indeedA).toBe('https://in.indeed.com/viewjob?jk=aaa111');
+    expect(indeedB).toBe('https://in.indeed.com/viewjob?jk=bbb222');
+    expect(indeedA).not.toBe(indeedB);
+
+    const liSearch = canonicalizeJobUrl('https://www.linkedin.com/jobs/search/?currentJobId=999888777&trk=abc');
+    const liView = canonicalizeJobUrl('https://www.linkedin.com/jobs/view/999888777/?refId=xyz');
+    expect(liSearch).toBe('https://www.linkedin.com/jobs/view/999888777');
+    expect(liView).toBe('https://www.linkedin.com/jobs/view/999888777');
   });
 });

@@ -33,11 +33,22 @@ describe('profile-driven search generation', () => {
 
   it('creates encoded platform URLs with individual locations and remote India coverage', () => {
     const searches = generateProfileSearches(profile);
+    const linkedin = searches.find((search) => search.sourceProvider === 'LINKEDIN');
     const indeed = searches.find((search) => search.sourceProvider === 'INDEED' && search.description.includes('Chennai'));
     const remoteNaukri = searches.find((search) => search.sourceProvider === 'NAUKRI' && search.description.includes('Remote, India'));
+    const google = searches.find((search) => search.sourceProvider === 'GOOGLE');
+    const companyCareers = searches.find((search) => search.sourceProvider === 'COMPANY_CAREERS');
+    const adzuna = searches.find((search) => search.sourceProvider === 'ADZUNA');
+
+    expect(linkedin?.searchUrl).toContain('f_TPR=r86400');
     expect(indeed?.searchUrl).toContain('in.indeed.com/jobs?q=');
     expect(indeed?.searchUrl).toContain('l=Chennai');
+    expect(indeed?.searchUrl).toContain('fromage=1');
     expect(remoteNaukri?.searchUrl).toContain('naukri.com/');
+    expect(remoteNaukri?.searchUrl).toContain('jobAge=1');
+    expect(google?.searchUrl).toContain('tbs=qdr:d');
+    expect(companyCareers?.searchUrl).toContain('tbs=qdr:d');
+    expect(adzuna?.searchUrl).toContain('max_days_old=1');
   });
 
   it('generates bounded skill combinations and keeps automated retrieval separate from links', () => {

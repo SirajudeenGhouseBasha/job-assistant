@@ -32,6 +32,9 @@ export type NormalizedJob = {
   publishedAt: Date | null;
   sourceProvider: string;
   sourceId: string;
+  discoveryMethod: 'BACKEND_API' | 'BROWSER_EXTENSION' | 'MANUAL_IMPORT';
+  verificationStatus: 'VERIFIED' | 'UNVERIFIED' | 'STALE' | 'EXPIRED';
+  sourceLimitations: string[];
 };
 
 function safeUrl(value: string | null | undefined): string | null {
@@ -44,13 +47,37 @@ function safeUrl(value: string | null | undefined): string | null {
   }
 }
 
-function canonicalize(value: string): string | null {
+export function canonicalizeJobUrl(value: string): string | null {
   const parsed = safeUrl(value);
   if (!parsed) return null;
   const url = new URL(parsed);
+  const host = url.hostname.toLowerCase();
   url.hash = '';
+
+  // Preserve job-identity parameters on portals that identify jobs via query strings
+  if (host.endsWith('linkedin.com')) {
+    const currentJobId = url.searchParams.get('currentJobId');
+    if (currentJobId && /^\d+$/.test(currentJobId)) {
+      url.pathname = `/jobs/view/${currentJobId}`;
+      url.search = '';
+      return url.toString().replace(/\/$/, '');
+    }
+  }
+
+  const preserveIndeedJk = host.includes('indeed.') && /\/(viewjob|rc\/clk)/i.test(url.pathname);
+  const preservedJk = preserveIndeedJk ? url.searchParams.get('jk') ?? url.searchParams.get('vjk') : null;
+
   for (const key of [...url.searchParams.keys()]) {
-    if (/^(utm_.+|source|ref|gh_src)$/i.test(key)) url.searchParams.delete(key);
+    if (
+      /^(utm_.+|source|ref|refId|gh_src|trk|trackingId|currentJobId|jk|vjk|fccid|src|sid|sp|advn|vjs)$/i.test(
+        key,
+      )
+    ) {
+      url.searchParams.delete(key);
+    }
+  }
+  if (preservedJk) {
+    url.searchParams.set('jk', preservedJk);
   }
   url.pathname = url.pathname.replace(/\/+$/, '') || '/';
   return url.toString().replace(/\/$/, '');
@@ -122,10 +149,13 @@ export class JobNormalizer {
       employmentType: employmentType(raw.employmentType),
       originalUrl,
       applicationUrl,
-      canonicalUrl: canonicalize(originalUrl),
+      canonicalUrl: canonicalizeJobUrl(originalUrl),
       publishedAt: parseDate(raw.publishedAt),
       sourceProvider: source.provider,
       sourceId: source.id,
+      discoveryMethod: raw.discoveryMethod ?? 'BACKEND_API',
+      verificationStatus: raw.verificationStatus ?? 'VERIFIED',
+      sourceLimitations: [...new Set((raw.sourceLimitations ?? []).map(toPlainText).filter(Boolean))],
     };
   }
 }

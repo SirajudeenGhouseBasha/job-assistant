@@ -1,6 +1,7 @@
 import { Router } from 'express';
 
 import { env } from '../../config/env.js';
+import { resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getEmailOutreachQueue } from '../../queues/email-outreach.queue.js';
@@ -18,9 +19,7 @@ const service = new EmailOutreachService();
 const gmail = new GmailService();
 
 async function candidateId() {
-  const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-  if (!candidate) throw new AppError(409, 'Create a candidate profile before connecting Gmail.');
-  return candidate.id;
+  return resolveScopedCandidateId();
 }
 
 emailOutreachRouter.get(

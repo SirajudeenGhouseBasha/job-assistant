@@ -14,6 +14,8 @@ export type JobSearchCriteria = {
   employmentTypes?: EmploymentType[];
   sourceProviders?: string[];
   publishedSince?: string;
+  /** When true, store all valid normalized jobs in the catalogue regardless of profile match filters. */
+  broadIngest?: boolean;
   /** Internal, bounded provider searches derived from the saved profile. */
   providerQueries?: Array<{ jobTitle: string; skills: string[]; location: string }>;
 };
@@ -47,6 +49,9 @@ export type RawJob = {
   requiredSkills?: string[];
   preferredSkills?: string[];
   rawDescription?: string | null;
+  discoveryMethod?: 'BACKEND_API' | 'BROWSER_EXTENSION' | 'MANUAL_IMPORT';
+  verificationStatus?: 'VERIFIED' | 'UNVERIFIED' | 'STALE' | 'EXPIRED';
+  sourceLimitations?: string[];
 };
 
 export interface JobSourceProvider {

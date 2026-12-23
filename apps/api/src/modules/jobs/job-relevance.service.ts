@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 
+import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 import { scoreListing, type RelevanceProfile } from './job-relevance.js';
 import type { jobListQuerySchema } from './job.schemas.js';
@@ -13,7 +14,7 @@ const RELEVANCE_CANDIDATE_LIMIT = 200;
 export class JobRelevanceService {
   async rankedPage(where: Prisma.JobWhereInput, query: JobListQuery) {
     const [profile, candidates] = await Promise.all([
-      prisma.candidateProfile.findFirst({
+      resolveScopedCandidateProfile({
         select: {
           professionalTitle: true,
           currentDesignation: true,
@@ -43,16 +44,26 @@ export class JobRelevanceService {
     };
 
     const scored = candidates
-      .flatMap((job) => {
+      .map((job) => {
         const relevance = scoreListing(job, relevanceProfile);
-        return relevance.isHardMismatch ? [] : [{ job, relevance }];
+        const exclusionReasons: string[] = [];
+        if (relevance.isHardMismatch && relevance.mismatchReason) {
+          exclusionReasons.push(relevance.mismatchReason);
+        }
+        return { job, relevance, exclusionReasons };
       })
-      .sort((left, right) => right.relevance.score - left.relevance.score || left.job.id.localeCompare(right.job.id));
+      .sort((left, right) => {
+        // Put non-excluded recommendations ahead of hard mismatches, keeping complete catalogue visible.
+        if (left.relevance.isHardMismatch !== right.relevance.isHardMismatch) {
+          return left.relevance.isHardMismatch ? 1 : -1;
+        }
+        return right.relevance.score - left.relevance.score || left.job.id.localeCompare(right.job.id);
+      });
 
     const total = scored.length;
     const page = scored.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
     return {
-      data: page.map(({ job, relevance }) => ({ ...job, relevance })),
+      data: page.map(({ job, relevance, exclusionReasons }) => ({ ...job, relevance, exclusionReasons })),
       pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) },
     };
   }

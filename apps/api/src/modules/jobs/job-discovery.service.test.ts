@@ -73,7 +73,7 @@ describe('JobDiscoveryService provider isolation', () => {
     expect(stats).toMatchObject({ providersAttempted: 2, providersSucceeded: 1, providersFailed: 1 });
     expect(searchedCriteria[0]).toMatchObject({
       jobTitles: ['Backend Developer'],
-      technologies: [],
+      technologies: ['TypeScript'],
       locations: ['Chennai'],
       workArrangements: ['REMOTE'],
       employmentTypes: ['FULL_TIME'],

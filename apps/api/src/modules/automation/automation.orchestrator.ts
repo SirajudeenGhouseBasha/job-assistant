@@ -1,6 +1,7 @@
 import type { Prisma } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
+import { ResumeSelectorService } from '../application-execution/resume-selector.service.js';
 import { GmailSyncService } from '../application-tracker/gmail-sync.service.js';
 import { AiUsageService } from './ai-usage.service.js';
 import { AutomationReportService } from './automation-report.service.js';
@@ -17,6 +18,7 @@ export interface OrchestratorDeps {
   reportService?: AutomationReportService;
   aiUsageService?: AiUsageService;
   gmailSyncService?: GmailSyncService;
+  resumeSelector?: ResumeSelectorService;
   discoverJobs?: () => Promise<{ discovered: number }>;
   queueCompanyResearch?: (companyId: string) => Promise<void>;
   notify?: (payload: {
@@ -41,6 +43,7 @@ export class AutomationOrchestrator {
   private readonly reportService: AutomationReportService;
   private readonly aiUsageService: AiUsageService;
   private readonly gmailSyncService: GmailSyncService;
+  private readonly resumeSelector: ResumeSelectorService;
   private readonly deps: OrchestratorDeps;
 
   constructor(deps: OrchestratorDeps = {}) {
@@ -49,6 +52,7 @@ export class AutomationOrchestrator {
     this.reportService = deps.reportService ?? new AutomationReportService();
     this.aiUsageService = deps.aiUsageService ?? new AiUsageService();
     this.gmailSyncService = deps.gmailSyncService ?? new GmailSyncService();
+    this.resumeSelector = deps.resumeSelector ?? new ResumeSelectorService();
   }
 
   async runWorkflow(workflowRunId: string) {
@@ -56,7 +60,9 @@ export class AutomationOrchestrator {
       where: { id: workflowRunId },
     });
     if (!run) throw new Error(`WorkflowRun ${workflowRunId} not found.`);
-    if (run.status === 'CANCELLED') return run;
+    if (run.status === 'CANCELLED' || run.status === 'COMPLETED' || run.status === 'RUNNING') {
+      return run;
+    }
 
     const settings = await prisma.automationSettings.findUnique({
       where: { candidateProfileId: run.candidateProfileId },
@@ -202,10 +208,17 @@ export class AutomationOrchestrator {
       };
     });
 
-    // Stage 3: Company research queueing (cached — skips recently researched companies)
+    // Stage 3: Company research queueing (cached & AI-usage-limit aware)
     await runStage('company_research', false, async () => {
       if (!capabilities.canResearch || !this.deps.queueCompanyResearch) {
         return { status: 'SKIPPED', summary: 'Company research stage skipped.' };
+      }
+      const usageBefore = await this.aiUsageService.getDailyUsage(run.candidateProfileId);
+      if (usageBefore.requests >= settings.dailyAiRequestLimit) {
+        return {
+          status: 'SKIPPED',
+          summary: `Daily AI request limit (${settings.dailyAiRequestLimit}) reached; skipped company research.`,
+        };
       }
       const needsResearch = await prisma.company.findMany({
         where: { researchStatus: { in: ['QUEUED', 'FAILED'] } },
@@ -229,6 +242,43 @@ export class AutomationOrchestrator {
         .filter((j) => Boolean(j.applicationUrl))
         .slice(0, remainingCap);
 
+      const approvedResumes = prisma.resume?.findMany
+        ? await prisma.resume
+            .findMany({
+              where: {
+                candidateProfileId: run.candidateProfileId,
+                isActive: true,
+                isApprovedForOutreach: true,
+              },
+              include: { extraction: { select: { extractedText: true, structuredData: true } } },
+            })
+            .catch(() => [])
+        : [];
+
+      const resumeSummaries = approvedResumes.map((r) => {
+        const sd =
+          r.extraction?.structuredData &&
+          typeof r.extraction.structuredData === 'object' &&
+          !Array.isArray(r.extraction.structuredData)
+            ? (r.extraction.structuredData as Record<string, unknown>)
+            : null;
+        const skillsRaw = typeof sd?.skills === 'string' ? sd.skills : '';
+        return {
+          id: r.id,
+          originalFilename: r.originalFilename,
+          category: r.category,
+          isDefault: r.isDefault,
+          isActive: r.isActive,
+          isApprovedForOutreach: r.isApprovedForOutreach,
+          sha256: r.sha256,
+          extractedText: r.extraction?.extractedText ?? '',
+          structuredSkills: skillsRaw
+            .split(/[\r\n,;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+      });
+
       for (const job of candidates) {
         const existing = await prisma.jobApplication.findUnique({
           where: {
@@ -247,12 +297,24 @@ export class AutomationOrchestrator {
         } catch {
           continue;
         }
+        const bestResume =
+          resumeSummaries.length > 0
+            ? this.resumeSelector.selectBest({
+                jobTitle: job.title,
+                jobDescription: '',
+                requiredSkills: [],
+                preferredSkills: [],
+                resumes: resumeSummaries,
+              }).recommended
+            : null;
+
         await prisma.jobApplication.create({
           data: {
             candidateProfileId: run.candidateProfileId,
             jobId: job.jobId,
             applicationUrl: job.applicationUrl!,
             targetHost: host,
+            selectedResumeId: bestResume?.resumeId ?? null,
             status: 'READY_TO_APPLY',
             pipelineStatus: 'READY_TO_APPLY',
             currentStep: 'Shortlisted by daily automation — awaiting candidate review',

@@ -6,6 +6,7 @@ import {
 } from '@prisma/client';
 
 import { env } from '../../config/env.js';
+import { resolveScopedCandidateId, resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { LocalResumeStorage, type ResumeStorage } from '../resumes/local-resume-storage.js';
@@ -41,6 +42,7 @@ export interface JobApplicationServiceDeps {
     action: 'PREPARE' | 'SUBMIT',
     applicationId: string,
     executionId: string,
+    tenant?: { candidateProfileId?: string; userId?: string },
   ) => Promise<string | undefined>;
 }
 
@@ -488,7 +490,9 @@ export class JobApplicationService {
     await this.recordEvent(id, 'STATUS_CHANGED', 'CANDIDATE', 'Queued browser form preparation.');
 
     if (this.enqueueTask) {
-      const workerJobId = await this.enqueueTask('PREPARE', id, execution.id);
+      const workerJobId = await this.enqueueTask('PREPARE', id, execution.id, {
+        candidateProfileId: app.candidateProfileId,
+      });
       if (workerJobId) {
         await prisma.applicationExecution.update({
           where: { id: execution.id },
@@ -871,7 +875,9 @@ export class JobApplicationService {
     await this.recordEvent(id, 'SUBMISSION_STARTED', 'CANDIDATE', 'Candidate confirmed submission of approved application.');
 
     if (this.enqueueTask) {
-      const workerJobId = await this.enqueueTask('SUBMIT', id, execution.id);
+      const workerJobId = await this.enqueueTask('SUBMIT', id, execution.id, {
+        candidateProfileId: app.candidateProfileId,
+      });
       if (workerJobId) {
         await prisma.applicationExecution.update({
           where: { id: execution.id },
@@ -1302,15 +1308,12 @@ export class JobApplicationService {
   }
 
   private async candidate() {
-    const candidate = await prisma.candidateProfile.findFirst({ select: { id: true } });
-    if (!candidate) {
-      throw new AppError(409, 'Create a candidate profile before managing job applications.');
-    }
-    return candidate;
+    const id = await resolveScopedCandidateId();
+    return { id };
   }
 
   private async candidateSnapshot(): Promise<CandidateSnapshot> {
-    const profile = await prisma.candidateProfile.findFirst({
+    const profile = await resolveScopedCandidateProfile({
       include: {
         educations: true,
         workExperiences: true,

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Job Hunter — Side Panel</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+  </head>
+  <body>
+    <header class="sp-header">
+      <div>
+        <strong>AI Job Hunter</strong>
+        <span class="sp-sub">Application Companion</span>
+      </div>
+      <span id="sp-status" class="sp-badge off">Checking…</span>
+    </header>
+
+    <div id="sp-notice" class="sp-notice" hidden></div>
+
+    <section id="sp-unpaired" class="sp-card" hidden>
+      <p class="sp-title">Extension not paired</p>
+      <p class="sp-muted">
+        Click the AI Job Hunter extension icon to enter your 8-character pairing code from
+        <strong>Job Discovery → Extension</strong>.
+      </p>
+      <button id="sp-open-dashboard" class="sp-btn secondary">Open Dashboard</button>
+    </section>
+
+    <main id="sp-main" hidden>
+      <!-- Queue List -->
+      <section class="sp-card">
+        <div class="sp-row">
+          <h2 class="sp-h2">Extension Queue</h2>
+          <button id="sp-sync-queue" class="sp-btn link">Sync</button>
+        </div>
+        <div id="sp-queue-list" class="sp-queue-list"></div>
+      </section>
+
+      <!-- Active Job Overview -->
+      <section id="sp-active-card" class="sp-card" hidden>
+        <div class="sp-row">
+          <span id="sp-job-portal" class="sp-pill">PORTAL</span>
+          <span id="sp-job-state" class="sp-pill state">READY</span>
+        </div>
+        <h3 id="sp-job-title" class="sp-job-title">Job Title</h3>
+        <p id="sp-job-company" class="sp-muted">Company · Location</p>
+        <p id="sp-job-match" class="sp-meta"></p>
+        <p id="sp-job-resume" class="sp-meta"></p>
+        <p id="sp-job-policy" class="sp-hint"></p>
+
+        <div class="sp-actions">
+          <button id="sp-btn-open-tab" class="sp-btn primary">Open Job Tab</button>
+          <button id="sp-btn-assist" class="sp-btn primary">Start Assistance</button>
+        </div>
+        <div class="sp-actions three">
+          <button id="sp-btn-pause" class="sp-btn secondary">Pause</button>
+          <button id="sp-btn-resume" class="sp-btn secondary">Resume</button>
+          <button id="sp-btn-cancel" class="sp-btn danger">Cancel</button>
+        </div>
+      </section>
+
+      <!-- Execution & Form Review -->
+      <section id="sp-form-card" class="sp-card" hidden>
+        <div class="sp-row">
+          <h2 class="sp-h2">Form &amp; Step Review</h2>
+          <span id="sp-step-badge" class="sp-pill">Step 1</span>
+        </div>
+        <div id="sp-form-summary" class="sp-metrics"></div>
+        <div id="sp-validation-errors" class="sp-errors" hidden></div>
+        <div id="sp-review-items" class="sp-review-list"></div>
+        <p class="sp-hint">
+          Review every field carefully before clicking Next or Submit on the website. Sensitive
+          declarations, OTP/MFA, custom dropdowns, and existing answers are never overwritten.
+        </p>
+      </section>
+
+      <!-- M5 Guided Resume Upload -->
+      <section id="sp-resume-card" class="sp-card" hidden>
+        <div class="sp-row">
+          <h2 class="sp-h2">Resume Upload Check</h2>
+          <button id="sp-btn-check-resume" class="sp-btn link">Check</button>
+        </div>
+        <div id="sp-resume-info" class="sp-muted"></div>
+      </section>
+
+      <!-- M5 Evidence Sync -->
+      <section id="sp-evidence-card" class="sp-card" hidden>
+        <h2 class="sp-h2">Record Submission Evidence</h2>
+        <p class="sp-hint">
+          Only mark confirmed when the portal displays a confirmation ID, message, or confirmation URL.
+        </p>
+        <input id="sp-confirm-id" class="sp-input" placeholder="Confirmation ID (optional)" style="width:100%;margin-top:6px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px" />
+        <input id="sp-confirm-text" class="sp-input" placeholder="Confirmation message (8+ chars)" style="width:100%;margin-top:5px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;font-size:11px" />
+        <div class="sp-actions">
+          <button id="sp-btn-ev-confirmed" class="sp-btn primary">Confirm Submitted</button>
+          <button id="sp-btn-ev-uncertain" class="sp-btn secondary">Mark Uncertain</button>
+        </div>
+      </section>
+
+      <p id="sp-adapter-health" class="sp-hint" style="text-align:center;margin-bottom:6px"></p>
+
+      <div class="sp-footer">
+        <button id="sp-return-dashboard" class="sp-btn secondary full">Return to Dashboard</button>
+      </div>
+    </main>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
