@@ -470,6 +470,38 @@ export function JobsDashboard() {
     assistedApplication.mutate({ path: '/application-workflows', body: { jobId } });
   };
 
+  const sendToExtensionQueue = async (jobId: string) => {
+    try {
+      const response = await fetch(`${API}/extension/queue/handoff`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setNotice({ tone: 'warning', text: body?.message ?? 'Could not queue job for extension.' });
+        return;
+      }
+      const data = body?.data;
+      setNotice({
+        tone: data?.extensionConnected ? 'success' : 'warning',
+        text:
+          data?.message ??
+          (data?.extensionConnected
+            ? 'Queued in Chrome Extension Side Panel.'
+            : 'Saved to queue, but no paired Chrome Extension is active.'),
+      });
+      if (!data?.extensionConnected) {
+        setExtensionOpen(true);
+      }
+    } catch (err) {
+      setNotice({
+        tone: 'warning',
+        text: err instanceof Error ? err.message : 'Could not reach backend to queue job.',
+      });
+    }
+  };
+
   const copyApplicationDraft = async () => {
     if (!applicationDraftResult) return;
     const text = [
@@ -1003,6 +1035,7 @@ export function JobsDashboard() {
                   onOpen={() => setSelectedId(job.id)}
                   onDraft={() => openApplicationDraft(job.id)}
                   onAutomate={() => startAssistedApplication(job.id)}
+                  onExtension={() => void sendToExtensionQueue(job.id)}
                   onStatus={(status) => statusChange.mutate({ id: job.id, status })}
                 />
               ))}
@@ -1307,6 +1340,7 @@ export function JobsDashboard() {
           error={detailQuery.error as Error | null}
           onClose={() => setSelectedId(null)}
           onDraft={() => openApplicationDraft(selectedId)}
+          onExtension={() => void sendToExtensionQueue(selectedId)}
           onStatus={(status) => statusChange.mutate({ id: selectedId, status })}
         />
       )}
@@ -1437,6 +1471,7 @@ function JobCard({
   onOpen,
   onDraft,
   onAutomate,
+  onExtension,
   onStatus,
 }: {
   job: Job;
@@ -1444,6 +1479,7 @@ function JobCard({
   onOpen: () => void;
   onDraft: () => void;
   onAutomate: () => void;
+  onExtension: () => void;
   onStatus: (status: JobStatus) => void;
 }) {
   const salary =
@@ -1621,6 +1657,14 @@ function JobCard({
           >
             Assisted apply
           </button>
+          <button
+            type="button"
+            className="button-secondary !border-emerald-200 !px-2.5 !py-1.5 text-xs !text-emerald-700 hover:!bg-emerald-50"
+            onClick={onExtension}
+          >
+            <Puzzle size={13} />
+            Apply with Extension
+          </button>
           <button type="button" className="button !px-3 !py-1.5 text-xs" onClick={onOpen}>
             Details
           </button>
@@ -1672,6 +1716,7 @@ function JobDetailsDrawer({
   error,
   onClose,
   onDraft,
+  onExtension,
   onStatus,
 }: {
   job: Job | undefined;
@@ -1679,6 +1724,7 @@ function JobDetailsDrawer({
   error: Error | null;
   onClose: () => void;
   onDraft: () => void;
+  onExtension: () => void;
   onStatus: (status: JobStatus) => void;
 }) {
   return (
@@ -1702,6 +1748,9 @@ function JobDetailsDrawer({
             </button>
             <button type="button" className="button-secondary" onClick={onDraft}>
               <FileText size={14} /> Draft application
+            </button>
+            <button type="button" className="button-secondary" onClick={onExtension}>
+              <Puzzle size={14} /> Apply with Extension
             </button>
             <a
               className="button"

@@ -172,7 +172,19 @@ export class ExtensionService {
 
   async mapFieldsForExtension(
     candidateProfileId: string,
-    fields: Array<Omit<ExtractedFormField, 'validationMessage' | 'currentValue'> & { htmlName?: string | null; htmlId?: string | null; placeholder?: string | null; maxLength?: number | null; autocomplete?: string | null; ariaDescription?: string | null }>,
+    fields: Array<
+      Omit<
+        ExtractedFormField,
+        'validationMessage' | 'currentValue' | 'htmlName' | 'htmlId' | 'placeholder' | 'maxLength'
+      > & {
+        htmlName?: string | null;
+        htmlId?: string | null;
+        placeholder?: string | null;
+        maxLength?: number | null;
+        autocomplete?: string | null;
+        ariaDescription?: string | null;
+      }
+    >,
     selectedResumeFilename?: string | null,
   ) {
     const candidate = await prisma.candidateProfile.findUnique({

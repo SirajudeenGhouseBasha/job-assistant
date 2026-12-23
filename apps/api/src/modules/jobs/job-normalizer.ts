@@ -51,15 +51,33 @@ export function canonicalizeJobUrl(value: string): string | null {
   const parsed = safeUrl(value);
   if (!parsed) return null;
   const url = new URL(parsed);
+  const host = url.hostname.toLowerCase();
   url.hash = '';
+
+  // Preserve job-identity parameters on portals that identify jobs via query strings
+  if (host.endsWith('linkedin.com')) {
+    const currentJobId = url.searchParams.get('currentJobId');
+    if (currentJobId && /^\d+$/.test(currentJobId)) {
+      url.pathname = `/jobs/view/${currentJobId}`;
+      url.search = '';
+      return url.toString().replace(/\/$/, '');
+    }
+  }
+
+  const preserveIndeedJk = host.includes('indeed.') && /\/(viewjob|rc\/clk)/i.test(url.pathname);
+  const preservedJk = preserveIndeedJk ? url.searchParams.get('jk') ?? url.searchParams.get('vjk') : null;
+
   for (const key of [...url.searchParams.keys()]) {
     if (
-      /^(utm_.+|source|ref|refId|gh_src|trk|trackingId|currentJobId|jk|fccid|src|sid|sp|advn|vjs)$/i.test(
+      /^(utm_.+|source|ref|refId|gh_src|trk|trackingId|currentJobId|jk|vjk|fccid|src|sid|sp|advn|vjs)$/i.test(
         key,
       )
     ) {
       url.searchParams.delete(key);
     }
+  }
+  if (preservedJk) {
+    url.searchParams.set('jk', preservedJk);
   }
   url.pathname = url.pathname.replace(/\/+$/, '') || '/';
   return url.toString().replace(/\/$/, '');

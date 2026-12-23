@@ -17,7 +17,7 @@ describe('Hybrid Job Ingestion & Cross-Source Deduplication', () => {
 
     expect(
       canonicalizeJobUrl('https://in.indeed.com/viewjob?jk=9999&from=serp&vjs=3&src=home'),
-    ).toBe('https://in.indeed.com/viewjob?from=serp');
+    ).toBe('https://in.indeed.com/viewjob?from=serp&jk=9999');
   });
 
   it('generates identical contentFingerprint across API and Extension captures even when dates and URLs differ', () => {

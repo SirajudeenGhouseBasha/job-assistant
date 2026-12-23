@@ -1,9 +1,13 @@
 import {
+  MAX_VISIBLE_SEARCH_RESULTS,
   cleanText,
   detectEmploymentType,
   detectWorkMode,
   extractJsonLdJob,
   firstText,
+  parseExperienceRange,
+  parseSalaryRange,
+  resolveHref,
   type CapturedJobPayload,
   type PortalAdapter,
 } from './types';
@@ -25,6 +29,7 @@ export const linkedinAdapter: PortalAdapter = {
   label: 'LinkedIn Jobs',
   capabilities: {
     discovery: 'SUPPORTED',
+    multiJobCapture: 'SUPPORTED',
     detailExtraction: 'SUPPORTED',
     applicationPrep: 'USER_ASSISTED',
     submissionAssist: 'UNSUPPORTED',
@@ -70,7 +75,14 @@ export const linkedinAdapter: PortalAdapter = {
         ],
         15_000,
       ) || ld?.description || '';
-    const meta = `${location ?? ''} ${description.slice(0, 500)}`;
+    const insightText = firstText(doc, [
+      '.job-details-jobs-unified-top-card__job-insight',
+      '.job-details-preferences-and-skills',
+      '.compensation__salary',
+    ]);
+    const meta = `${location ?? ''} ${insightText} ${description.slice(0, 1200)}`;
+    const exp = parseExperienceRange(meta);
+    const salary = parseSalaryRange(`${insightText} ${description.slice(0, 1200)}`);
 
     return {
       sourceProvider: 'LINKEDIN',
@@ -81,11 +93,67 @@ export const linkedinAdapter: PortalAdapter = {
       description,
       workArrangement: ld?.workArrangement ?? detectWorkMode(meta),
       employmentType: ld?.employmentType ?? detectEmploymentType(meta),
+      ...exp,
+      ...salary,
       originalUrl: url,
       applicationUrl: url,
       sourceLimitations: [
-        'Captured from user-opened LinkedIn page. Automated submission is disabled.',
+        'Captured from user-opened LinkedIn page. Automated submission and Easy Apply automation are disabled by policy.',
       ],
     };
+  },
+  extractSearchResults(doc: Document, url: string): CapturedJobPayload[] {
+    const cards = Array.from(
+      doc.querySelectorAll(
+        'li.jobs-search-results__list-item, .job-card-container, ul.jobs-search__results-list > li',
+      ),
+    ).slice(0, MAX_VISIBLE_SEARCH_RESULTS);
+    const seen = new Set<string>();
+    const results: CapturedJobPayload[] = [];
+    for (const card of cards) {
+      const linkEl = card.querySelector<HTMLAnchorElement>(
+        'a.job-card-list__title, a.job-card-container__link, a.base-card__full-link, a[href*="/jobs/view/"]',
+      );
+      const title = cleanText(
+        linkEl?.textContent || card.querySelector('.base-search-card__title')?.textContent,
+        240,
+      );
+      const companyName = cleanText(
+        card.querySelector(
+          '.job-card-container__primary-description, .artdeco-entity-lockup__subtitle, .base-search-card__subtitle',
+        )?.textContent,
+        200,
+      );
+      const href = resolveHref(linkEl?.getAttribute('href'), url);
+      if (!title || !companyName || !href) continue;
+      const extId = linkedinJobId(href) ?? card.getAttribute('data-occludable-job-id') ?? null;
+      const key = extId ?? href;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const location =
+        cleanText(
+          card.querySelector('.job-card-container__metadata-item, .base-search-card__metadata')
+            ?.textContent,
+          200,
+        ) || null;
+      const canonicalLink = extId ? `https://www.linkedin.com/jobs/view/${extId}` : href;
+      results.push({
+        sourceProvider: 'LINKEDIN',
+        externalJobId: extId,
+        title,
+        companyName,
+        location,
+        description: '',
+        workArrangement: detectWorkMode(`${title} ${location ?? ''}`),
+        employmentType: detectEmploymentType(title),
+        originalUrl: canonicalLink,
+        applicationUrl: canonicalLink,
+        sourceLimitations: [
+          'Visible search-card capture only (no background scraping or auto-pagination). Open the job page to capture full description.',
+        ],
+      });
+    }
+    return results;
   },
 };

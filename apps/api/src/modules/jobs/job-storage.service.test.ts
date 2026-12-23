@@ -65,6 +65,9 @@ const listing = (sourceId: string, provider: string, originalUrl: string): Norma
   publishedAt: new Date('2026-12-10T00:00:00Z'),
   sourceProvider: provider,
   sourceId,
+  discoveryMethod: 'BACKEND_API',
+  verificationStatus: 'VERIFIED',
+  sourceLimitations: [],
 });
 
 describe('JobStorageService', () => {

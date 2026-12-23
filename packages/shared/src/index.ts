@@ -246,6 +246,7 @@ export const extensionPortalCapabilitiesSchema = z.object({
   label: z.string(),
   hosts: z.array(z.string()),
   discovery: portalCapabilityStatusSchema,
+  multiJobCapture: portalCapabilityStatusSchema.optional(),
   detailExtraction: portalCapabilityStatusSchema,
   applicationPrep: portalCapabilityStatusSchema,
   submissionAssist: portalCapabilityStatusSchema,
@@ -253,6 +254,13 @@ export const extensionPortalCapabilitiesSchema = z.object({
   testedAgainst: z.enum(['CONTROLLED_FIXTURE', 'NOT_TESTED']),
 });
 export type ExtensionPortalCapabilities = z.infer<typeof extensionPortalCapabilitiesSchema>;
+
+export const applicationExecutionEnvironmentSchema = z.enum([
+  'CHROME_EXTENSION',
+  'PLAYWRIGHT_BACKEND',
+  'MANUAL_HANDOFF',
+]);
+export type ApplicationExecutionEnvironment = z.infer<typeof applicationExecutionEnvironmentSchema>;
 
 export const extensionJobImportSchema = z.object({
   sourceProvider: z.enum([
@@ -285,3 +293,8 @@ export const extensionJobImportSchema = z.object({
   sourceLimitations: z.array(z.string().trim().max(240)).max(10).optional(),
 });
 export type ExtensionJobImportInput = z.infer<typeof extensionJobImportSchema>;
+
+export const extensionBatchImportSchema = z.object({
+  items: z.array(extensionJobImportSchema).min(1).max(25),
+}).strict();
+export type ExtensionBatchImportInput = z.infer<typeof extensionBatchImportSchema>;

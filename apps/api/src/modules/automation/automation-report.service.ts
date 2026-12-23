@@ -42,9 +42,11 @@ export class AutomationReportService {
 
     const [
       newJobsDiscovered,
+      jobsBySource,
       matches,
       applications,
       outreachSent,
+      outreachDrafts,
       recruiterReplies,
       upcomingInterviews,
       upcomingFollowUps,
@@ -52,6 +54,15 @@ export class AutomationReportService {
       awaitingApproval,
     ] = await Promise.all([
       prisma.job.count({ where: { firstDiscoveredAt: range } }),
+      prisma.job.groupBy
+        ? prisma.job
+            .groupBy({
+              by: ['sourceProvider'],
+              where: { firstDiscoveredAt: range },
+              _count: { _all: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
       prisma.jobMatchEvaluation.findMany({
         where: { candidateProfileId, status: 'COMPLETED', evaluatedAt: range },
         select: { category: true, score: true },
@@ -63,6 +74,9 @@ export class AutomationReportService {
       prisma.outreachEmail.count({
         where: { candidateProfileId, status: 'SENT', sentAt: range },
       }),
+      prisma.outreachEmail.count({
+        where: { candidateProfileId, status: { in: ['DRAFT', 'AWAITING_APPROVAL'] } },
+      }).catch(() => 0),
       prisma.recruiterMessage.count({
         where: {
           direction: 'INBOUND',
@@ -92,12 +106,18 @@ export class AutomationReportService {
       }),
     ]);
 
+    const sourceBreakdown = jobsBySource.reduce<Record<string, number>>((acc, row) => {
+      acc[row.sourceProvider] = row._count._all;
+      return acc;
+    }, {});
+
     const summary = {
       period,
       periodKey: window.periodKey,
       periodStart: window.periodStart.toISOString(),
       periodEnd: window.periodEnd.toISOString(),
       newJobsDiscovered,
+      sourceBreakdown,
       jobsMatched: matches.length,
       excellentMatches: matches.filter((m) => m.category === 'EXCELLENT').length,
       goodMatches: matches.filter((m) => m.category === 'GOOD').length,
@@ -105,9 +125,14 @@ export class AutomationReportService {
       jobsPrepared: applications.filter((a) =>
         ['FORM_FILLED', 'AWAITING_REVIEW', 'APPROVED'].includes(a.status),
       ).length,
+      applicationsApproved: applications.filter((a) => a.status === 'APPROVED').length,
       applicationsSubmitted: applications.filter(
         (a) => a.submittedAt && a.submittedAt >= window.periodStart && a.submittedAt <= window.periodEnd,
       ).length,
+      applicationsManualAction: applications.filter((a) => a.status === 'REQUIRES_MANUAL_ACTION').length,
+      applicationsUncertain: applications.filter((a) => a.status === 'SUBMISSION_UNCERTAIN').length,
+      applicationsFailed: applications.filter((a) => a.status === 'FAILED').length,
+      recruiterEmailsDrafted: outreachDrafts,
       recruiterEmailsSent: outreachSent,
       recruiterResponsesReceived: recruiterReplies,
       upcomingInterviews,

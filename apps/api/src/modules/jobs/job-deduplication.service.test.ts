@@ -32,6 +32,9 @@ const listing = (overrides: Partial<NormalizedJob> = {}): NormalizedJob => ({
   publishedAt: new Date('2026-12-10T12:00:00Z'),
   sourceProvider: 'GREENHOUSE',
   sourceId: 'greenhouse-source',
+  discoveryMethod: 'BACKEND_API',
+  verificationStatus: 'VERIFIED',
+  sourceLimitations: [],
   ...overrides,
 });
 

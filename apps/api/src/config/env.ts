@@ -43,6 +43,27 @@ const envSchema = z.object({
     (value) => (value === '' ? undefined : value),
     z.string().trim().min(43).optional(),
   ),
+  SCREENING_ANSWER_ENCRYPTION_KEY: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(43).optional(),
+  ),
+  SCREENING_ANSWER_ENCRYPTION_PREVIOUS_KEYS: z
+    .string()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((k) => k.trim())
+        .filter(Boolean),
+    ),
+  DASHBOARD_AUTH_REQUIRED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  DASHBOARD_API_TOKEN: z.preprocess(
+    (value) => (value === '' ? undefined : value),
+    z.string().trim().min(24).optional(),
+  ),
   OUTREACH_FOLLOW_UP_DAYS: z.coerce.number().int().min(1).max(90).default(4),
   BROWSER_AUTOMATION_ENABLED: z
     .enum(['true', 'false'])

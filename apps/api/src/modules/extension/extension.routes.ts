@@ -4,22 +4,48 @@ import { Router } from 'express';
 import { AppError } from '../../lib/app-error.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
+import {
+  AdapterHealthService,
+  CURRENT_EXTENSION_VERSION,
+  MIN_SUPPORTED_EXTENSION_VERSION,
+} from './adapter-health.service.js';
 import { ExtensionAuthService } from './extension-auth.service.js';
+import { ExtensionQueueService } from './extension-queue.service.js';
 import { EXTENSION_PORTAL_CAPABILITIES } from './extension.portals.js';
 import {
+  adapterHealthReportSchema,
   checkDuplicatesSchema,
   exchangePairingCodeSchema,
+  extensionBatchImportSchema,
   extensionJobImportSchema,
   extensionMapFieldsSchema,
+  extensionQueueHandoffSchema,
+  extensionQueueStatusUpdateSchema,
   extensionSyncEventSchema,
   refreshTokenSchema,
   revokeTokenParamSchema,
+  screeningQuestionSaveSchema,
+  screeningQuestionUpdateSchema,
 } from './extension.schemas.js';
 import { ExtensionService } from './extension.service.js';
+import {
+  analyzeAssistantFormSchema,
+  recordSubmissionEvidenceSchema,
+} from '../application-execution/application-execution.schemas.js';
+import { ApplicationExecutionService } from '../application-execution/application-execution.service.js';
+import {
+  ScreeningQuestionsBankService,
+  type AnswerTrustLevel,
+} from '../application-execution/screening-questions-bank.service.js';
+import type { ExtractedFormField } from '../job-application/job-application.types.js';
 
 export const extensionRouter = Router();
 const authService = new ExtensionAuthService();
 const extensionService = new ExtensionService();
+const queueService = new ExtensionQueueService();
+const executionService = new ApplicationExecutionService();
+const questionBank = new ScreeningQuestionsBankService();
+const adapterHealth = new AdapterHealthService();
 
 type AuthenticatedExtensionRequest = Request & {
   extensionAuth?: { tokenId: string; candidateProfileId: string; label: string };
@@ -90,6 +116,16 @@ extensionRouter.delete(
   }),
 );
 
+extensionRouter.post(
+  '/extension/queue/handoff',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const input = extensionQueueHandoffSchema.parse(request.body);
+    const result = await queueService.handoffJobToExtension(candidateProfileId, input.jobId);
+    response.status(result.duplicate ? 200 : 201).json({ data: result });
+  }),
+);
+
 // ---------- Extension token exchange & refresh ----------
 
 extensionRouter.post(
@@ -135,6 +171,8 @@ extensionRouter.get(
         professionalTitle: profile?.professionalTitle ?? null,
         approvedResumes: profile?.resumes ?? [],
         portals: EXTENSION_PORTAL_CAPABILITIES,
+        apiVersion: CURRENT_EXTENSION_VERSION,
+        minExtensionVersion: MIN_SUPPORTED_EXTENSION_VERSION,
       },
     });
   }),
@@ -177,6 +215,241 @@ extensionRouter.post(
       input.selectedResumeFilename,
     );
     response.status(200).json({ data: result });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/token/revoke',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const revoked = await authService.revokeToken(
+      request.extensionAuth!.candidateProfileId,
+      request.extensionAuth!.tokenId,
+    );
+    response.status(200).json({ data: revoked });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/jobs/batch-import',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const input = extensionBatchImportSchema.parse(request.body);
+    const candidateProfileId = request.extensionAuth!.candidateProfileId;
+    const results = [];
+    let created = 0;
+    let updated = 0;
+    let failed = 0;
+    for (const item of input.items) {
+      try {
+        const res = await extensionService.importJob(candidateProfileId, item);
+        if (res.kind === 'created') created += 1;
+        else updated += 1;
+        results.push({ ok: true, ...res });
+      } catch (err) {
+        failed += 1;
+        results.push({
+          ok: false,
+          title: item.title,
+          companyName: item.companyName,
+          error: err instanceof Error ? err.message : 'Import failed.',
+        });
+      }
+    }
+    response.status(200).json({
+      data: { total: input.items.length, created, updated, failed, results },
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/applications/assist',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const input = analyzeAssistantFormSchema.parse(request.body);
+    const fields: ExtractedFormField[] = input.fields.map((f) => ({
+      fieldKey: f.fieldKey,
+      selector: f.selector,
+      label: f.label,
+      htmlName: f.htmlName ?? null,
+      htmlId: f.htmlId ?? null,
+      inputType: f.inputType,
+      required: f.required,
+      options: f.options,
+      placeholder: f.placeholder ?? null,
+      maxLength: f.maxLength ?? null,
+      sortOrder: f.sortOrder,
+      validationMessage: null,
+      currentValue: null,
+      autocomplete: f.autocomplete ?? null,
+      ariaDescription: f.ariaDescription ?? null,
+    }));
+    const result = await executionService.analyzeFormForAssistant({
+      candidateProfileId: request.extensionAuth!.candidateProfileId,
+      jobId: input.jobId ?? null,
+      applicationUrl: input.applicationUrl,
+      selectedResumeId: input.selectedResumeId ?? null,
+      fields,
+    });
+    response.status(200).json({ data: result });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/applications/evidence',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const input = recordSubmissionEvidenceSchema.parse(request.body);
+    const result = await executionService.recordSubmissionEvidence({
+      candidateProfileId: request.extensionAuth!.candidateProfileId,
+      ...input,
+      environment: 'CHROME_EXTENSION',
+    });
+    response.status(200).json({ data: result });
+  }),
+);
+
+extensionRouter.get(
+  '/extension/queue',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const items = await queueService.listQueue(request.extensionAuth!.candidateProfileId);
+    response.status(200).json({ data: items });
+  }),
+);
+
+extensionRouter.patch(
+  '/extension/queue/:applicationId/status',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const applicationId = revokeTokenParamSchema.parse(request.params.applicationId);
+    const input = extensionQueueStatusUpdateSchema.parse(request.body);
+    const updated = await queueService.updateQueueStatus(
+      request.extensionAuth!.candidateProfileId,
+      applicationId,
+      input,
+    );
+    response.status(200).json({ data: updated });
+  }),
+);
+
+// ---------- M4 Screening Questions Bank (Dashboard) ----------
+
+extensionRouter.get(
+  '/screening-questions',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const search = typeof request.query.search === 'string' ? request.query.search : undefined;
+    const status = typeof request.query.status === 'string' && request.query.status
+      ? (request.query.status as AnswerTrustLevel)
+      : undefined;
+    const category = typeof request.query.category === 'string' && request.query.category
+      ? request.query.category
+      : undefined;
+    response.status(200).json({
+      data: await questionBank.list(candidateProfileId, { search, status, category }),
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/screening-questions',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const input = screeningQuestionSaveSchema.parse(request.body);
+    response.status(201).json({ data: await questionBank.saveAnswer(candidateProfileId, input) });
+  }),
+);
+
+extensionRouter.patch(
+  '/screening-questions/:id',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const id = revokeTokenParamSchema.parse(request.params.id);
+    const input = screeningQuestionUpdateSchema.parse(request.body);
+    response.status(200).json({
+      data: await questionBank.updateStatusOrAnswer(candidateProfileId, id, {
+        ...input,
+        action: 'EDITED',
+      }),
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/screening-questions/:id/verify',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const id = revokeTokenParamSchema.parse(request.params.id);
+    response.status(200).json({
+      data: await questionBank.updateStatusOrAnswer(candidateProfileId, id, { action: 'VERIFIED' }),
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/screening-questions/:id/reject',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const id = revokeTokenParamSchema.parse(request.params.id);
+    response.status(200).json({
+      data: await questionBank.updateStatusOrAnswer(candidateProfileId, id, { action: 'REJECTED' }),
+    });
+  }),
+);
+
+extensionRouter.delete(
+  '/screening-questions/:id',
+  asyncHandler(async (request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    const id = revokeTokenParamSchema.parse(request.params.id);
+    response.status(200).json({ data: await questionBank.remove(candidateProfileId, id) });
+  }),
+);
+
+// ---------- M4 Screening Questions Bank (Extension Bearer-authenticated) ----------
+
+extensionRouter.get(
+  '/extension/questions',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    response.status(200).json({
+      data: await questionBank.list(request.extensionAuth!.candidateProfileId),
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/questions',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const input = screeningQuestionSaveSchema.parse(request.body);
+    response.status(201).json({
+      data: await questionBank.saveAnswer(request.extensionAuth!.candidateProfileId, input),
+    });
+  }),
+);
+
+// ---------- M5 Adapter Health Monitoring ----------
+
+extensionRouter.get(
+  '/extension/health',
+  asyncHandler(async (_request, response) => {
+    const candidateProfileId = await currentCandidateId();
+    response.status(200).json({
+      data: await adapterHealth.getHealthSummary(candidateProfileId),
+    });
+  }),
+);
+
+extensionRouter.post(
+  '/extension/health',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const input = adapterHealthReportSchema.parse(request.body);
+    response.status(201).json({
+      data: await adapterHealth.recordReport(request.extensionAuth!.candidateProfileId, input),
+    });
   }),
 );
 

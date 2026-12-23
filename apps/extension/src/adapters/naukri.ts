@@ -1,9 +1,13 @@
 import {
+  MAX_VISIBLE_SEARCH_RESULTS,
   cleanText,
   detectEmploymentType,
   detectWorkMode,
   extractJsonLdJob,
   firstText,
+  parseExperienceRange,
+  parseSalaryRange,
+  resolveHref,
   type CapturedJobPayload,
   type PortalAdapter,
 } from './types';
@@ -18,6 +22,7 @@ export const naukriAdapter: PortalAdapter = {
   label: 'Naukri.com',
   capabilities: {
     discovery: 'SUPPORTED',
+    multiJobCapture: 'SUPPORTED',
     detailExtraction: 'SUPPORTED',
     applicationPrep: 'USER_ASSISTED',
     submissionAssist: 'UNSUPPORTED',
@@ -49,11 +54,15 @@ export const naukriAdapter: PortalAdapter = {
       firstText(doc, ['.styles_jhc__location__W_pVs', '.locWdth', '.location']) ||
       ld?.location ||
       null;
+    const expText = firstText(doc, ['.styles_jhc__exp__k_giM', '.expwdth', '.experience']);
+    const salaryText = firstText(doc, ['.styles_jhc__salary__jdfEC', '.salary']);
     const description =
       firstText(doc, ['.styles_JDC__dang-inner-html__h0K4t', '.dang-inner-html', '.job-desc'], 15_000) ||
       ld?.description ||
       '';
-    const meta = `${location ?? ''} ${description.slice(0, 500)}`;
+    const meta = `${location ?? ''} ${expText} ${salaryText} ${description.slice(0, 1200)}`;
+    const exp = parseExperienceRange(`${expText} ${description.slice(0, 800)}`);
+    const salary = parseSalaryRange(`${salaryText} ${description.slice(0, 800)}`);
 
     return {
       sourceProvider: 'NAUKRI',
@@ -64,11 +73,57 @@ export const naukriAdapter: PortalAdapter = {
       description,
       workArrangement: ld?.workArrangement ?? detectWorkMode(meta),
       employmentType: ld?.employmentType ?? detectEmploymentType(meta),
+      ...exp,
+      ...salary,
       originalUrl: url,
       applicationUrl: url,
       sourceLimitations: [
         'Captured from user-opened Naukri page. Screening chatbots require manual completion.',
       ],
     };
+  },
+  extractSearchResults(doc: Document, url: string): CapturedJobPayload[] {
+    const cards = Array.from(
+      doc.querySelectorAll('.srp-jobtuple-wrapper, article.jobTuple, .cust-job-tuple'),
+    ).slice(0, MAX_VISIBLE_SEARCH_RESULTS);
+    const seen = new Set<string>();
+    const results: CapturedJobPayload[] = [];
+    for (const card of cards) {
+      const linkEl = card.querySelector<HTMLAnchorElement>('a.title, a.job-title');
+      const title = cleanText(linkEl?.textContent, 240);
+      const companyName = cleanText(
+        card.querySelector('a.comp-name, .subTitle, .companyInfo a')?.textContent,
+        200,
+      );
+      const href = resolveHref(linkEl?.getAttribute('href'), url);
+      if (!title || !companyName || !href) continue;
+      const extId = card.getAttribute('data-job-id') ?? naukriJobId(href);
+      const key = extId ?? href;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const location = cleanText(card.querySelector('.locWdth, .loc-wrap, .location')?.textContent, 200) || null;
+      const expText = cleanText(card.querySelector('.expwdth, .exp-wrap')?.textContent, 100);
+      const salaryText = cleanText(card.querySelector('.sal-wrap, .salary')?.textContent, 100);
+      const snippet = cleanText(card.querySelector('.job-desc, .row5')?.textContent, 500);
+      results.push({
+        sourceProvider: 'NAUKRI',
+        externalJobId: extId,
+        title,
+        companyName,
+        location,
+        description: snippet,
+        workArrangement: detectWorkMode(`${location ?? ''} ${snippet}`),
+        employmentType: detectEmploymentType(`${title} ${snippet}`),
+        ...parseExperienceRange(expText),
+        ...parseSalaryRange(salaryText),
+        originalUrl: href,
+        applicationUrl: href,
+        sourceLimitations: [
+          'Visible Naukri search-card capture only (no background crawling). Open the job page for full description.',
+        ],
+      });
+    }
+    return results;
   },
 };

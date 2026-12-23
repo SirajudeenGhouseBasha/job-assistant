@@ -22,15 +22,81 @@ const CAP_BADGE: Record<string, string> = {
   UNSUPPORTED: 'bg-slate-100 text-slate-500',
 };
 
+const HEALTH_BADGE: Record<string, string> = {
+  HEALTHY: 'bg-emerald-50 text-emerald-700',
+  DEGRADED: 'bg-amber-50 text-amber-800',
+  UNVERIFIED: 'bg-slate-100 text-slate-600',
+  UNSUPPORTED: 'bg-red-50 text-red-700',
+};
+
+const TRUST_BADGE: Record<string, string> = {
+  VERIFIED: 'bg-emerald-50 text-emerald-700',
+  PROFILE_CONFIRMED: 'bg-blue-50 text-blue-700',
+  AI_SUGGESTED: 'bg-violet-50 text-violet-700',
+  NEEDS_REVIEW: 'bg-amber-50 text-amber-800',
+  REJECTED: 'bg-red-50 text-red-700',
+};
+
 export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
   const client = useQueryClient();
+  const [tab, setTab] = useState<'connection' | 'questions'>('connection');
   const [pairingCode, setPairingCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [qSearch, setQSearch] = useState('');
+  const [qStatus, setQStatus] = useState('');
+  const [newQuestion, setNewQuestion] = useState('');
+  const [newAnswer, setNewAnswer] = useState('');
+  const [newCategory, setNewCategory] = useState('NOTICE_PERIOD');
 
   const query = useQuery({
     queryKey: ['extension-connections'],
     queryFn: () => api<any>('/extension/connections'),
     refetchInterval: 10_000,
+  });
+
+  const healthQuery = useQuery({
+    queryKey: ['extension-health'],
+    queryFn: () => api<any>('/extension/health'),
+    refetchInterval: 30_000,
+  });
+
+  const questionsQuery = useQuery({
+    queryKey: ['screening-questions', qSearch, qStatus],
+    queryFn: () => {
+      const params = new URLSearchParams();
+      if (qSearch.trim()) params.set('search', qSearch.trim());
+      if (qStatus) params.set('status', qStatus);
+      const qs = params.toString();
+      return api<any[]>(`/screening-questions${qs ? `?${qs}` : ''}`);
+    },
+    enabled: tab === 'questions',
+  });
+
+  const saveQuestion = useMutation({
+    mutationFn: () =>
+      api('/screening-questions', {
+        method: 'POST',
+        body: JSON.stringify({
+          originalQuestion: newQuestion.trim(),
+          answer: newAnswer.trim(),
+          category: newCategory,
+          source: 'CANDIDATE',
+          requestedStatus: 'VERIFIED',
+        }),
+      }),
+    onSuccess: () => {
+      setNewQuestion('');
+      setNewAnswer('');
+      void client.invalidateQueries({ queryKey: ['screening-questions'] });
+    },
+  });
+
+  const mutateQuestion = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'verify' | 'reject' | 'delete' }) =>
+      action === 'delete'
+        ? api(`/screening-questions/${id}`, { method: 'DELETE' })
+        : api(`/screening-questions/${id}/${action}`, { method: 'POST' }),
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['screening-questions'] }),
   });
 
   const generateCode = useMutation({
@@ -81,6 +147,153 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
           />
         )}
 
+        {/* Drawer Tabs */}
+        <div className="flex gap-2 border-b border-slate-200 pb-2">
+          <button
+            type="button"
+            className={tab === 'connection' ? 'button !py-1.5 text-xs' : 'button-secondary !py-1.5 text-xs'}
+            onClick={() => setTab('connection')}
+          >
+            Connection &amp; Adapter Health
+          </button>
+          <button
+            type="button"
+            className={tab === 'questions' ? 'button !py-1.5 text-xs' : 'button-secondary !py-1.5 text-xs'}
+            onClick={() => setTab('questions')}
+          >
+            Screening Questions Bank
+          </button>
+        </div>
+
+        {tab === 'questions' ? (
+          <section className="space-y-4">
+            <AlertBanner
+              tone="info"
+              title="Verified Answer Reuse"
+              message="Only explicitly VERIFIED non-outdated answers may pre-fill non-sensitive fields. Legal declarations and consent checkboxes are blocked. Salary/notice answers older than 90 days require re-review."
+            />
+            {(questionsQuery.error || saveQuestion.error || mutateQuestion.error) && (
+              <AlertBanner
+                tone="error"
+                message={
+                  ((questionsQuery.error ?? saveQuestion.error ?? mutateQuestion.error) as Error)
+                    .message
+                }
+              />
+            )}
+            <div className="card space-y-2 p-3">
+              <p className="text-xs font-bold text-slate-800">Add verified answer</p>
+              <input
+                className="input w-full text-xs"
+                placeholder="Screening question (e.g., What is your notice period?)"
+                value={newQuestion}
+                onChange={(e) => setNewQuestion(e.target.value)}
+              />
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="input flex-1 text-xs"
+                  placeholder="Verified truthful answer"
+                  value={newAnswer}
+                  onChange={(e) => setNewAnswer(e.target.value)}
+                />
+                <select
+                  className="input text-xs"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                >
+                  <option value="NOTICE_PERIOD">Notice period</option>
+                  <option value="SALARY_EXPECTATIONS">Salary expectations</option>
+                  <option value="WORK_EXPERIENCE">Work experience</option>
+                  <option value="AVAILABILITY">Availability</option>
+                  <option value="RELOCATION">Relocation</option>
+                  <option value="WORK_AUTHORIZATION">Work authorization</option>
+                  <option value="TECHNICAL_SKILLS">Technical skills</option>
+                  <option value="CUSTOM_EMPLOYER_QUESTION">Custom</option>
+                </select>
+                <button
+                  type="button"
+                  className="button !py-1.5 text-xs"
+                  disabled={!newQuestion.trim() || !newAnswer.trim() || saveQuestion.isPending}
+                  onClick={() => saveQuestion.mutate()}
+                >
+                  Save verified
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                className="input flex-1 text-xs"
+                placeholder="Search saved questions..."
+                value={qSearch}
+                onChange={(e) => setQSearch(e.target.value)}
+              />
+              <select
+                className="input text-xs"
+                value={qStatus}
+                onChange={(e) => setQStatus(e.target.value)}
+              >
+                <option value="">All statuses</option>
+                <option value="VERIFIED">Verified</option>
+                <option value="AI_SUGGESTED">AI suggested</option>
+                <option value="NEEDS_REVIEW">Needs review</option>
+                <option value="REJECTED">Rejected</option>
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              {(questionsQuery.data ?? []).map((item) => (
+                <div key={item.id} className="rounded-lg border border-slate-200 bg-white p-3 text-xs">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-slate-900">{item.originalQuestion}</p>
+                      <p className="mt-1 text-slate-700">{item.answer}</p>
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        {item.category} · Source: {item.source} · Updated{' '}
+                        {formatRelativeTime(item.updatedAt)}
+                        {item.isOutdated ? ' · Outdated (re-verify)' : ''}
+                      </p>
+                    </div>
+                    <span className={`badge !text-[10px] ${TRUST_BADGE[item.status] ?? 'bg-slate-100'}`}>
+                      {item.isOutdated ? 'NEEDS_REVIEW' : item.status}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    {item.status !== 'VERIFIED' && (
+                      <button
+                        type="button"
+                        className="button-secondary !px-2 !py-1 text-[11px]"
+                        onClick={() => mutateQuestion.mutate({ id: item.id, action: 'verify' })}
+                      >
+                        Verify
+                      </button>
+                    )}
+                    {item.status !== 'REJECTED' && (
+                      <button
+                        type="button"
+                        className="button-secondary !px-2 !py-1 text-[11px]"
+                        onClick={() => mutateQuestion.mutate({ id: item.id, action: 'reject' })}
+                      >
+                        Reject
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button-danger !px-2 !py-1 text-[11px]"
+                      onClick={() => mutateQuestion.mutate({ id: item.id, action: 'delete' })}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {questionsQuery.data?.length === 0 && (
+                <p className="text-center text-xs text-slate-500">No saved screening questions yet.</p>
+              )}
+            </div>
+          </section>
+        ) : (
+          <>
         {/* Pairing Section */}
         <section className="card p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -183,18 +396,30 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
                 <tr>
                   <th className="px-3 py-2">Portal</th>
                   <th className="px-3 py-2">Discovery</th>
+                  <th className="px-3 py-2">Multi-Job</th>
                   <th className="px-3 py-2">Details</th>
                   <th className="px-3 py-2">Pre-fill</th>
+                  <th className="px-3 py-2">Health</th>
                   <th className="px-3 py-2">Auto-Submit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {portals.map((p) => (
+                {portals.map((p) => {
+                  const healthRow = (healthQuery.data?.portals ?? []).find(
+                    (h: any) => h.portal === p.portal,
+                  );
+                  const hStatus = healthRow?.healthStatus ?? 'UNVERIFIED';
+                  return (
                   <tr key={p.portal}>
                     <td className="px-3 py-2.5 font-semibold text-slate-900">{p.label}</td>
                     <td className="px-3 py-2.5">
                       <span className={`badge !text-[10px] ${CAP_BADGE[p.discovery]}`}>
                         {p.discovery}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className={`badge !text-[10px] ${CAP_BADGE[p.multiJobCapture ?? 'UNSUPPORTED']}`}>
+                        {p.multiJobCapture ?? 'UNSUPPORTED'}
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
@@ -208,12 +433,18 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
                       </span>
                     </td>
                     <td className="px-3 py-2.5">
+                      <span className={`badge !text-[10px] ${HEALTH_BADGE[hStatus] ?? HEALTH_BADGE.UNVERIFIED}`}>
+                        {hStatus}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5">
                       <span className={`badge !text-[10px] ${CAP_BADGE[p.submissionAssist]}`}>
                         {p.submissionAssist}
                       </span>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -240,6 +471,8 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
               ))}
             </div>
           </section>
+        )}
+          </>
         )}
       </div>
     </Drawer>

@@ -49,12 +49,21 @@ await Promise.all([
     target: 'es2022',
     outfile: 'dist/popup.js',
   }),
+  esbuild.build({
+    entryPoints: ['src/sidepanel.ts'],
+    bundle: true,
+    format: 'esm',
+    target: 'es2022',
+    outfile: 'dist/sidepanel.js',
+  }),
 ]);
 
 await Promise.all([
   cp('manifest.json', 'dist/manifest.json'),
   cp('popup.html', 'dist/popup.html'),
   cp('popup.css', 'dist/popup.css'),
+  cp('sidepanel.html', 'dist/sidepanel.html'),
+  cp('sidepanel.css', 'dist/sidepanel.css'),
 ]);
 
 console.log('Chrome extension built cleanly to apps/extension/dist/');

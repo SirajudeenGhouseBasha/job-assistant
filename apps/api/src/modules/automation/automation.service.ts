@@ -144,6 +144,18 @@ export class AutomationService {
       if (existing) return existing;
     }
 
+    // Prevent simultaneous duplicate workflow execution for the same candidate.
+    const activeRun = await prisma.workflowRun.findFirst({
+      where: {
+        candidateProfileId: candidate.id,
+        status: { in: ['QUEUED', 'RUNNING'] },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (activeRun) {
+      return activeRun;
+    }
+
     const run = await prisma.workflowRun.create({
       data: {
         candidateProfileId: candidate.id,
@@ -219,7 +231,18 @@ export class AutomationService {
 
   async getActivity() {
     const candidate = await this.candidate();
-    const [settings, runs, usage] = await Promise.all([
+    const [
+      settings,
+      runs,
+      usage,
+      activeExtensions,
+      gmailAccount,
+      sources,
+      awaitingApprovalApps,
+      uncertainApps,
+      manualActionApps,
+      pendingFollowUps,
+    ] = await Promise.all([
       this.getSettings(),
       prisma.workflowRun.findMany({
         where: { candidateProfileId: candidate.id },
@@ -227,6 +250,45 @@ export class AutomationService {
         take: 30,
       }),
       this.aiUsageService.getDailyUsage(candidate.id),
+      prisma.extensionToken.count({
+        where: {
+          candidateProfileId: candidate.id,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+      }).catch(() => 0),
+      prisma.gmailAccount
+        .findFirst({
+          where: { candidateProfileId: candidate.id },
+          select: { status: true },
+        })
+        .catch(() => null),
+      prisma.jobSource
+        .findMany({
+          where: { enabled: true },
+          select: { supportStatus: true },
+        })
+        .catch(() => []),
+      prisma.jobApplication
+        .count({
+          where: { candidateProfileId: candidate.id, status: { in: ['AWAITING_REVIEW', 'APPROVED'] } },
+        })
+        .catch(() => 0),
+      prisma.jobApplication
+        .count({
+          where: { candidateProfileId: candidate.id, status: 'SUBMISSION_UNCERTAIN' },
+        })
+        .catch(() => 0),
+      prisma.jobApplication
+        .count({
+          where: { candidateProfileId: candidate.id, status: 'REQUIRES_MANUAL_ACTION' },
+        })
+        .catch(() => 0),
+      prisma.followUpReminder
+        .count({
+          where: { candidateProfileId: candidate.id, status: { in: ['PENDING', 'DUE'] } },
+        })
+        .catch(() => 0),
     ]);
 
     return {
@@ -238,6 +300,17 @@ export class AutomationService {
         partial: runs.filter((r) => r.status === 'PARTIALLY_COMPLETED').length,
         failed: runs.filter((r) => r.status === 'FAILED').length,
         awaitingApproval: runs.filter((r) => r.status === 'AWAITING_APPROVAL').length,
+      },
+      integrations: {
+        extensionConnections: activeExtensions,
+        gmailStatus: gmailAccount?.status ?? 'DISCONNECTED',
+        enabledSources: sources.length,
+        healthySources: sources.filter((s) => s.supportStatus === 'FULLY_SUPPORTED').length,
+        degradedSources: sources.filter((s) => s.supportStatus === 'TEMPORARILY_UNAVAILABLE').length,
+        awaitingApprovalApps,
+        uncertainApps,
+        manualActionApps,
+        pendingFollowUps,
       },
       aiUsage: usage,
       runs,
