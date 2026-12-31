@@ -134,6 +134,7 @@ type RailTab = 'sources' | 'history' | 'links';
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
     ...options,
   });
@@ -179,6 +180,55 @@ function listQuery(
     params.set('publishedFrom', new Date(filters.publishedFrom).toISOString());
   if (verifiedSince) params.set('verifiedSince', verifiedSince);
   return params.toString();
+}
+
+function runExtensionDiscoveryFromDashboard() {
+  const requestId = `discovery-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return new Promise<any>((resolve) => {
+    let acknowledged = false;
+    let timeout: ReturnType<typeof setTimeout>;
+    const finish = (result: any) => {
+      window.removeEventListener('message', onMessage);
+      clearTimeout(timeout);
+      resolve(result);
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.source !== window ||
+        event.origin !== window.location.origin ||
+        event.data?.channel !== 'AI_JOB_HUNTER_EXTENSION' ||
+        event.data?.requestId !== requestId
+      ) {
+        return;
+      }
+      if (event.data.type === 'DISCOVERY_STARTED') {
+        acknowledged = true;
+        clearTimeout(timeout);
+        timeout = setTimeout(
+          () => finish({ ok: false, error: 'Extension discovery timed out. Check the open job search tabs and try again.' }),
+          300_000,
+        );
+        return;
+      }
+      if (event.data.type === 'DISCOVERY_FINISHED') finish(event.data.result);
+    };
+
+    window.addEventListener('message', onMessage);
+    timeout = setTimeout(
+      () =>
+        finish({
+          ok: false,
+          error: acknowledged
+            ? 'Extension discovery timed out.'
+            : 'The extension did not respond. Reload the unpacked extension and open Job Discovery again.',
+        }),
+      3_000,
+    );
+    window.postMessage(
+      { channel: 'AI_JOB_HUNTER_DASHBOARD', type: 'RUN_PROFILE_DISCOVERY', requestId },
+      window.location.origin,
+    );
+  });
 }
 
 function splitList(value: string) {
@@ -242,8 +292,8 @@ export function JobsDashboard() {
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [verifiedSince, setVerifiedSince] = useState<string | null>(null);
   const [latestRunTimestamp, setLatestRunTimestamp] = useState<string | null>(null);
-  const [profileFilter, setProfileFilter] = useState(false);
-  const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance'>('lastVerifiedAt');
+  const [profileFilter, setProfileFilter] = useState(true);
+  const [sortBy, setSortBy] = useState<'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance'>('relevance');
   const [draftJobId, setDraftJobId] = useState<string | null>(null);
   const [applicationDraftResult, setApplicationDraftResult] = useState<ApplicationDraft | null>(null);
   const [applicationDraftError, setApplicationDraftError] = useState('');
@@ -251,12 +301,30 @@ export function JobsDashboard() {
   const [updatingJobId, setUpdatingJobId] = useState<string | null>(null);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [extensionOpen, setExtensionOpen] = useState(false);
+  const [extensionDiscoveryPending, setExtensionDiscoveryPending] = useState(false);
+  const [portalDiscovery, setPortalDiscovery] = useState<{
+    jobs: Array<{
+      jobId?: string;
+      title: string;
+      companyName: string;
+      sourceProvider: string;
+      url?: string;
+      score?: number | null;
+    }>;
+    portals: Array<{ provider: string; captured: number; imported: number; note?: string }>;
+  } | null>(null);
 
   const client = useQueryClient();
   const jobsQuery = useQuery({
     queryKey: ['jobs', filters, page, verifiedSince, sortBy, profileFilter],
     queryFn: () => api<Page<Job>>(`/jobs?${listQuery(filters, page, verifiedSince, sortBy, profileFilter)}`),
     refetchInterval: activeRunId ? 3_000 : 15_000,
+    staleTime: 0,
+  });
+  const browserJobsQuery = useQuery({
+    queryKey: ['browser-extension-jobs', profileFilter, filters.source],
+    queryFn: () => api<Page<Job>>(`/jobs?discoveryMethod=BROWSER_EXTENSION&status=ACTIVE&profileFilter=${profileFilter}&sortBy=${profileFilter ? 'relevance' : 'lastVerifiedAt'}&page=1&pageSize=100${filters.source ? `&source=${encodeURIComponent(filters.source)}` : ''}`),
+    refetchInterval: 15_000,
     staleTime: 0,
   });
   const statsQuery = useQuery({
@@ -307,6 +375,7 @@ export function JobsDashboard() {
   const refresh = () =>
     Promise.all([
       client.refetchQueries({ queryKey: ['jobs'], type: 'active' }),
+      client.refetchQueries({ queryKey: ['browser-extension-jobs'], type: 'active' }),
       client.invalidateQueries({ queryKey: ['job'] }),
       client.invalidateQueries({ queryKey: ['job-stats'] }),
       client.invalidateQueries({ queryKey: ['job-history'] }),
@@ -402,6 +471,13 @@ export function JobsDashboard() {
     setPage(1);
   };
 
+  const selectSource = (source: string) => {
+    setPage(1);
+    setVerifiedSince(null);
+    setDraft((current) => ({ ...current, source }));
+    setFilters((current) => ({ ...current, source }));
+  };
+
   const historyRuns = historyQuery.data?.data ?? [];
   const trackedRun = runQuery.data ?? historyRuns.find((run: any) => run.id === activeRunId);
 
@@ -457,6 +533,35 @@ export function JobsDashboard() {
     if (searchFilters.publishedFrom)
       criteria.publishedSince = new Date(searchFilters.publishedFrom).toISOString();
     discover.mutate(criteria);
+    setExtensionDiscoveryPending(true);
+    setPortalDiscovery(null);
+    setNotice({ tone: 'info', text: 'Starting public board discovery and profile-based searches in your connected browser.' });
+    void runExtensionDiscoveryFromDashboard()
+      .then(async (result) => {
+        if (!result?.ok) {
+          setNotice({
+            tone: 'warning',
+            text: `Public board discovery is running. Browser search did not finish: ${result?.error ?? 'extension unavailable.'}`,
+          });
+          return;
+        }
+        const portals = result.data?.portals ?? [];
+        const portalJobs = result.data?.jobs ?? [];
+        setPortalDiscovery({ jobs: portalJobs, portals });
+        const challengeNotes = portals.filter((portal: any) => portal.note).map((portal: any) => `${portal.provider}: ${portal.note}`);
+        setNotice({
+          tone: challengeNotes.length || portalJobs.length === 0 ? 'warning' : 'success',
+          text: `Browser discovery finished: ${result.data?.capturedJobs ?? 0} captured, ${result.data?.importedJobs ?? 0} saved across ${result.data?.searchCount ?? 0} LinkedIn, Naukri, and Indeed searches.${challengeNotes.length ? ` ${challengeNotes.join(' ')}` : portalJobs.length === 0 ? ' No portal jobs were captured; check whether the sites are signed in and whether the extension has been reloaded for this dashboard tab.' : ''}`,
+        });
+        await refresh();
+      })
+      .catch((err) => {
+        setNotice({
+          tone: 'warning',
+          text: `Public board discovery is running. Browser search failed: ${err instanceof Error ? err.message : 'extension unavailable.'}`,
+        });
+      })
+      .finally(() => setExtensionDiscoveryPending(false));
   };
 
   const openApplicationDraft = (jobId: string) => {
@@ -474,6 +579,7 @@ export function JobsDashboard() {
     try {
       const response = await fetch(`${API}/extension/queue/handoff`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jobId }),
       });
@@ -530,6 +636,12 @@ export function JobsDashboard() {
   const stats = statsQuery.data;
   const result = jobsQuery.data;
   const jobs = result?.data ?? [];
+  const browserJobs = browserJobsQuery.data?.data ?? [];
+  const browserJobCounts = [...new Set(browserJobs.map((job) => job.sourceProvider))]
+    .map((provider) => ({ provider, count: browserJobs.filter((job) => job.sourceProvider === provider).length }));
+  const visiblePortalJobs = portalDiscovery?.jobs.filter(
+    (job) => !filters.source || job.sourceProvider === filters.source,
+  ) ?? [];
   const totalResults = result?.pagination?.total ?? 0;
   const pageSize = result?.pagination?.pageSize ?? 15;
   const rangeStart = totalResults === 0 ? 0 : (page - 1) * pageSize + 1;
@@ -575,6 +687,7 @@ export function JobsDashboard() {
   const healthySources = sources.filter((s: any) => s.supportStatus === 'FULLY_SUPPORTED').length;
   const loadError =
     jobsQuery.error ??
+    browserJobsQuery.error ??
     statsQuery.error ??
     sourceQuery.error ??
     historyQuery.error ??
@@ -616,15 +729,15 @@ export function JobsDashboard() {
             <button
               type="button"
               className="button"
-              disabled={discover.isPending || Boolean(activeRunId)}
+              disabled={discover.isPending || Boolean(activeRunId) || extensionDiscoveryPending}
               onClick={() => runFilteredSearch(draft)}
             >
-              {discover.isPending || activeRunId ? (
+              {discover.isPending || activeRunId || extensionDiscoveryPending ? (
                 <LoaderCircle className="animate-spin" size={16} />
               ) : (
                 <Radar size={16} />
               )}
-              {activeRunId ? 'Discovering…' : 'Run discovery'}
+              {activeRunId ? 'Discovering…' : extensionDiscoveryPending ? 'Finding portal jobs…' : 'Run discovery'}
             </button>
           </>
         }
@@ -638,6 +751,124 @@ export function JobsDashboard() {
         />
       )}
       {activeRunId && <DiscoveryProgress run={trackedRun} />}
+      {portalDiscovery && (
+        <section className="card overflow-hidden" aria-label="Browser portal discovery results">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">LinkedIn, Naukri, and Indeed results</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {visiblePortalJobs.length
+                  ? `${visiblePortalJobs.length} filtered job(s) captured from your browser searches.`
+                  : 'No job cards were captured from the portal searches in this run.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {portalDiscovery.portals.map((portal, index) => (
+                <button
+                  key={`${portal.provider}-${index}`}
+                  type="button"
+                  onClick={() => selectSource(portal.provider)}
+                  aria-pressed={filters.source === portal.provider}
+                  className={`badge transition ${filters.source === portal.provider ? 'bg-blue-100 text-blue-700 ring-1 ring-blue-300' : 'bg-slate-100 text-slate-700 hover:bg-blue-50 hover:text-blue-700'}`}
+                  title={`Show only ${format(portal.provider)} listings`}
+                >
+                  {format(portal.provider)}: {portal.captured} found / {portal.imported} saved
+                </button>
+              ))}
+            </div>
+          </div>
+          {visiblePortalJobs.length > 0 ? (
+            <div className="divide-y divide-slate-100">
+              {visiblePortalJobs.map((job, index) => (
+                <article key={job.jobId ?? job.url ?? `${job.title}-${index}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900">{job.title}</p>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {job.companyName} · {format(job.sourceProvider)}
+                      {typeof job.score === 'number' ? ` · Match ${Math.round(job.score)}%` : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {job.jobId && (
+                      <button type="button" className="button-secondary !py-1.5 text-xs" onClick={() => setSelectedId(job.jobId!)}>
+                        View details
+                      </button>
+                    )}
+                    {job.url && /^https:\/\//i.test(job.url) && (
+                      <a className="button-secondary !py-1.5 text-xs" href={job.url} target="_blank" rel="noreferrer">
+                        Open listing <ExternalLink size={13} />
+                      </a>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="px-5 py-4 text-xs text-slate-600">
+              {portalDiscovery.portals.map((portal, index) => portal.note ? (
+                <p key={`${portal.provider}-note-${index}`} className="mb-1">{format(portal.provider)}: {portal.note}</p>
+              ) : null)}
+              {portalDiscovery.portals.length === 0 && <p>No portal searches were returned. Confirm the extension is paired and reload the dashboard tab after reloading the unpacked extension.</p>}
+            </div>
+          )}
+        </section>
+      )}
+      {browserJobs.length > 0 && (
+        <section className="card overflow-hidden" aria-label="Saved browser extension jobs">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Jobs captured from your browser</h2>
+              <p className="mt-1 text-xs text-slate-500">
+                {browserJobs.length} active job(s) saved by the extension. These remain visible here even when the main opportunities list is paginated or profile-filtered.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {browserJobCounts.map(({ provider, count }) => (
+                <button
+                  key={provider}
+                  type="button"
+                  onClick={() => selectSource(provider)}
+                  aria-pressed={filters.source === provider}
+                  className={`badge transition ${filters.source === provider ? 'bg-blue-100 text-blue-700 ring-1 ring-blue-300' : 'bg-indigo-50 text-indigo-700 hover:bg-blue-50'}`}
+                  title={`Show only ${format(provider)} listings`}
+                >
+                  {format(provider)}: {count}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {browserJobs.map((job) => (
+              <article key={job.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <div className="min-w-0">
+                  <button type="button" className="truncate text-left text-sm font-semibold text-slate-900 hover:text-blue-700" onClick={() => setSelectedId(job.id)}>
+                    {job.title}
+                  </button>
+                  <p className="mt-0.5 truncate text-xs text-slate-500">
+                    {job.companyName} · {format(job.sourceProvider)} · {formatRelativeTime(job.lastVerifiedAt ?? job.firstDiscoveredAt)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="badge bg-indigo-50 text-indigo-700">Extension</span>
+                  <a className="button-secondary !py-1.5 text-xs" href={job.applicationUrl ?? job.originalUrl} target="_blank" rel="noreferrer">
+                    Open listing <ExternalLink size={13} />
+                  </a>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      <AlertBanner
+        tone="info"
+        title="Run discovery across your configured sources"
+        message="Run discovery starts public job-board discovery and asks the connected extension to use your profile-generated LinkedIn, Naukri, and Indeed search links. It uses your existing browser sessions, closes its search tabs, and imports scored results here. Complete any sign-in or verification challenge yourself if a site asks."
+        action={
+          <button type="button" className="button-secondary !py-1.5 text-xs" onClick={() => setExtensionOpen(true)}>
+            Open extension setup
+          </button>
+        }
+      />
       {loadError && (
         <AlertBanner
           tone="error"
@@ -983,13 +1214,15 @@ export function JobsDashboard() {
                 value={sortBy}
                 onChange={(e) => {
                   setPage(1);
-                  setSortBy(e.target.value as 'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance');
+                  const nextSort = e.target.value as 'firstDiscoveredAt' | 'lastVerifiedAt' | 'relevance';
+                  setSortBy(nextSort);
+                  if (nextSort === 'relevance') setProfileFilter(true);
                 }}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none transition focus:border-blue-500"
               >
                 <option value="lastVerifiedAt">Sort: Recently verified</option>
                 <option value="firstDiscoveredAt">Sort: Newly discovered</option>
-                <option value="relevance">Sort: Profile fit</option>
+                <option value="relevance">Profile fit only</option>
               </select>
               <RefreshButton
                 compact
@@ -1017,7 +1250,7 @@ export function JobsDashboard() {
                   <button
                     type="button"
                     className="button"
-                    disabled={discover.isPending || Boolean(activeRunId)}
+                    disabled={discover.isPending || Boolean(activeRunId) || extensionDiscoveryPending}
                     onClick={() => runFilteredSearch(emptyFilters)}
                   >
                     <Radar size={15} /> Run discovery

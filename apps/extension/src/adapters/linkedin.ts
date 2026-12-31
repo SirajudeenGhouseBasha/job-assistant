@@ -12,13 +12,18 @@ import {
   type PortalAdapter,
 } from './types';
 
-function linkedinJobId(url: string): string | null {
+function linkedinJobId(url: string, card?: Element | null): string | null {
+  const urn = card?.getAttribute('data-entity-urn') ?? card?.querySelector('[data-entity-urn]')?.getAttribute('data-entity-urn');
+  const urnMatch = urn?.match(/jobPosting:(\d+)/i);
+  if (urnMatch?.[1]) return urnMatch[1];
   try {
     const parsed = new URL(url);
     const paramId = parsed.searchParams.get('currentJobId');
     if (paramId && /^\d+$/.test(paramId)) return paramId;
     const match = parsed.pathname.match(/\/jobs\/view\/(\d+)/);
-    return match?.[1] ?? null;
+    if (match?.[1]) return match[1];
+    const slugMatch = parsed.pathname.match(/-(\d+)(?:\/|$)/);
+    return slugMatch?.[1] ?? null;
   } catch {
     return null;
   }
@@ -80,9 +85,9 @@ export const linkedinAdapter: PortalAdapter = {
       '.job-details-preferences-and-skills',
       '.compensation__salary',
     ]);
-    const meta = `${location ?? ''} ${insightText} ${description.slice(0, 1200)}`;
+    const meta = `${location ?? ''} ${insightText} ${description}`;
     const exp = parseExperienceRange(meta);
-    const salary = parseSalaryRange(`${insightText} ${description.slice(0, 1200)}`);
+    const salary = parseSalaryRange(`${insightText} ${description}`);
 
     return {
       sourceProvider: 'LINKEDIN',
@@ -105,14 +110,14 @@ export const linkedinAdapter: PortalAdapter = {
   extractSearchResults(doc: Document, url: string): CapturedJobPayload[] {
     const cards = Array.from(
       doc.querySelectorAll(
-        'li.jobs-search-results__list-item, .job-card-container, ul.jobs-search__results-list > li',
+        'li.jobs-search-results__list-item, .job-card-container, ul.jobs-search__results-list > li, li[data-occludable-job-id], .base-card, li.scaffold-layout__list-item, li.discovery-templates-entity-item, div[data-view-name="job-card"], div[componentkey^="job-card-component-ref-"]',
       ),
     ).slice(0, MAX_VISIBLE_SEARCH_RESULTS);
     const seen = new Set<string>();
     const results: CapturedJobPayload[] = [];
     for (const card of cards) {
       const linkEl = card.querySelector<HTMLAnchorElement>(
-        'a.job-card-list__title, a.job-card-container__link, a.base-card__full-link, a[href*="/jobs/view/"]',
+        'a.job-card-list__title, a.job-card-list__title--link, a.job-card-container__link, a.base-card__full-link, a[href*="/jobs/view/"], [data-view-name="job-card"] a[href*="/jobs/view/"]',
       );
       const title = cleanText(
         linkEl?.textContent || card.querySelector('.base-search-card__title')?.textContent,
@@ -120,20 +125,20 @@ export const linkedinAdapter: PortalAdapter = {
       );
       const companyName = cleanText(
         card.querySelector(
-          '.job-card-container__primary-description, .artdeco-entity-lockup__subtitle, .base-search-card__subtitle',
+          '.job-card-container__primary-description, .artdeco-entity-lockup__subtitle, .base-search-card__subtitle, [data-view-name="job-card"] a[href*="/company/"]',
         )?.textContent,
         200,
       );
       const href = resolveHref(linkEl?.getAttribute('href'), url);
       if (!title || !companyName || !href) continue;
-      const extId = linkedinJobId(href) ?? card.getAttribute('data-occludable-job-id') ?? null;
+      const extId = linkedinJobId(href, card) ?? card.getAttribute('data-occludable-job-id') ?? null;
       const key = extId ?? href;
       if (seen.has(key)) continue;
       seen.add(key);
 
       const location =
         cleanText(
-          card.querySelector('.job-card-container__metadata-item, .base-search-card__metadata')
+          card.querySelector('.job-card-container__metadata-item, .base-search-card__metadata, .job-search-card__location')
             ?.textContent,
           200,
         ) || null;

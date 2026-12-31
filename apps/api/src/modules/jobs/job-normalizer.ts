@@ -1,6 +1,7 @@
 import type { EmploymentType, WorkMode } from '@prisma/client';
 
 import { JobDescriptionExtractor, toPlainText } from './job-description-extractor.js';
+import { extractExperienceRange } from './job-requirements-parser.js';
 import type { JobProviderSource, RawJob } from './job.types.js';
 
 export type NormalizedJob = {
@@ -124,6 +125,12 @@ export class JobNormalizer {
     const sourceDescription = raw.rawDescription ?? raw.description ?? '';
     const description = toPlainText(raw.description ?? sourceDescription);
     const extracted = this.descriptionExtractor.extract(sourceDescription);
+    const parsedExperience = extractExperienceRange({
+      description,
+      requiredQualifications: extracted.requiredQualifications,
+      minimumExperience: finite(raw.minimumExperience),
+      maximumExperience: finite(raw.maximumExperience),
+    });
     const applicationUrl = safeUrl(raw.applicationUrl);
     const externalJobId = raw.externalJobId == null ? null : String(raw.externalJobId).trim() || null;
 
@@ -138,8 +145,8 @@ export class JobNormalizer {
       ...extracted,
       requiredSkills: [...new Set((raw.requiredSkills ?? []).map(toPlainText).filter(Boolean))],
       preferredSkills: [...new Set((raw.preferredSkills ?? []).map(toPlainText).filter(Boolean))],
-      minimumExperience: finite(raw.minimumExperience),
-      maximumExperience: finite(raw.maximumExperience),
+      minimumExperience: parsedExperience.minimumExperience,
+      maximumExperience: parsedExperience.maximumExperience,
       minimumSalary: finite(raw.minimumSalary),
       maximumSalary: finite(raw.maximumSalary),
       salaryCurrency: raw.salaryCurrency?.trim().toUpperCase() || null,

@@ -4,6 +4,8 @@ import { redis } from '../lib/redis.js';
 
 export type TrackerQueueJobData = {
   action: 'SYNC_GMAIL' | 'PROCESS_REMINDERS';
+  candidateProfileId?: string;
+  userId?: string;
 };
 
 let queue: Queue<TrackerQueueJobData> | undefined;

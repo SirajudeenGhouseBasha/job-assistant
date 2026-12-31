@@ -5,9 +5,23 @@ import { useState } from 'react';
 import { AlertBanner, Drawer, RefreshButton, formatRelativeTime } from './ui';
 
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:3001/api/v1';
+const CHROME_EXTENSION_STORE_URL = import.meta.env.VITE_CHROME_EXTENSION_STORE_URL ?? '';
+const CURRENT_LOCAL_EXTENSION_VERSION = '0.2.1';
+
+function getChromeStoreUrl() {
+  try {
+    const url = new URL(CHROME_EXTENSION_STORE_URL);
+    return url.protocol === 'https:' && url.hostname === 'chromewebstore.google.com'
+      ? url.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
+    credentials: 'include',
     headers: { 'Content-Type': 'application/json', ...options?.headers },
     ...options,
   });
@@ -116,8 +130,12 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
   const data = query.data;
   const connections: any[] = data?.connections ?? [];
   const activeConnections = connections.filter((c) => !c.revokedAt);
+  const staleConnections = activeConnections.filter(
+    (connection) => connection.extensionVersion && connection.extensionVersion !== CURRENT_LOCAL_EXTENSION_VERSION,
+  );
   const portals: any[] = data?.portals ?? [];
   const events: any[] = data?.recentEvents ?? [];
+  const chromeStoreUrl = getChromeStoreUrl();
 
   const copyCode = async () => {
     if (!pairingCode) return;
@@ -136,9 +154,54 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
       <div className="space-y-6">
         <AlertBanner
           tone="info"
-          title="Security & Policy Guarantee"
-          message="Load apps/extension/dist in chrome://extensions (Developer Mode → Load unpacked). The extension uses short-lived hashed Bearer tokens, never reads cookies or passwords, never scrapes in the background, and never auto-submits."
+          title="Install, then connect your account"
+          message="The pairing code connects an installed extension to this account; it does not install the extension. Use the local test steps below until the Chrome Web Store listing is published."
         />
+        {staleConnections.length > 0 && (
+          <AlertBanner
+            tone="warning"
+            title="Reload the local extension build"
+            message={`This browser is reporting extension v${staleConnections[0].extensionVersion}, but the current build is v${CURRENT_LOCAL_EXTENSION_VERSION}. Open chrome://extensions, click Reload for AI Job Hunter, then refresh this page.`}
+          />
+        )}
+
+        <section className="card space-y-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="text-sm font-bold text-slate-900">Chrome extension install</p>
+              <p className="text-xs text-slate-600">
+                {chromeStoreUrl
+                  ? 'Install the published extension from the Chrome Web Store.'
+                  : 'Public Chrome Web Store installation will appear here after the extension is published.'}
+              </p>
+            </div>
+            {chromeStoreUrl ? (
+              <a className="button" href={chromeStoreUrl} target="_blank" rel="noreferrer">
+                Add to Chrome
+              </a>
+            ) : (
+              <button type="button" className="button-secondary" disabled>
+                Add to Chrome (not published)
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <p className="font-semibold text-slate-900">Test the current local build</p>
+            <ol className="mt-2 list-decimal space-y-1 pl-4">
+              <li>Run <code>pnpm --filter @ai-job-hunter/extension build</code> from the project folder.</li>
+              <li>Open <code>chrome://extensions</code>, turn on <strong>Developer mode</strong>, then choose <strong>Load unpacked</strong>.</li>
+              <li>Select the project&apos;s <code>apps/extension/dist</code> folder.</li>
+              <li>Click <strong>Generate pairing code</strong> below, then open the AI Job Hunter puzzle-piece extension popup and enter that code.</li>
+            </ol>
+            <p className="mt-2 text-[11px] text-slate-500">
+              Pairing codes are single-use and expire after 10 minutes. The extension pairs with your local API by default.
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              The extension does not read portal cookies or passwords, scrape in the background, or submit applications automatically.
+            </p>
+          </div>
+        </section>
 
         {(query.error || generateCode.error || revoke.error) && (
           <AlertBanner
@@ -367,7 +430,7 @@ export function ExtensionPanelDrawer({ onClose }: { onClose: () => void }) {
                     </p>
                     <p className="text-slate-500">
                       Last seen: {formatRelativeTime(conn.lastSeenAt)} · v
-                      {conn.extensionVersion ?? '0.1.0'}
+                      {conn.extensionVersion ?? CURRENT_LOCAL_EXTENSION_VERSION}
                     </p>
                   </div>
                   {!conn.revokedAt && (

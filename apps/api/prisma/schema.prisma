@@ -875,6 +875,7 @@ model JobPreference {
   minimumSalaryLpa   Decimal?         @db.Decimal(8, 2)
   maximumSalaryLpa   Decimal?         @db.Decimal(8, 2)
   minimumExperience  Decimal?         @db.Decimal(4, 2)
+  maximumExperience  Decimal?         @db.Decimal(4, 2)
   employmentTypes    EmploymentType[]
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt

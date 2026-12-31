@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { validateAndRunWorkerTenant } from '../lib/tenant-context.js';
 import { getJobCleanupQueue, getJobDetailQueue, getJobDiscoveryQueue, getJobVerificationQueue } from '../queues/job-discovery.queues.js';
 import { JobDiscoveryService } from '../modules/jobs/job-discovery.service.js';
 import { criteriaLockKey } from '../modules/jobs/job-queue.service.js';
@@ -19,6 +20,8 @@ type DiscoveryTaskData = {
   trigger: 'manual' | 'scheduled';
   criteria: JobSearchCriteria;
   lockKey?: string;
+  candidateProfileId?: string;
+  userId?: string;
 };
 
 const discoveryService = new JobDiscoveryService();
@@ -57,7 +60,13 @@ async function processDiscovery(job: Job<DiscoveryTaskData>) {
     }
   }
 
-  logger.info({ runId, trigger: data.trigger }, 'Starting job discovery');
+  logger.info({ runId, trigger: data.trigger, candidateProfileId: data.candidateProfileId }, 'Starting job discovery');
+  if (data.candidateProfileId) {
+    return validateAndRunWorkerTenant(
+      { candidateProfileId: data.candidateProfileId, userId: data.userId },
+      () => discoveryService.discover(runId, data.criteria),
+    );
+  }
   return discoveryService.discover(runId, data.criteria);
 }
 

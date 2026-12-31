@@ -130,7 +130,7 @@ emailOutreachRouter.post(
     const email = await service.queueSend(String(request.params.id));
     await getEmailOutreachQueue().add(
       'send-outreach-email',
-      { outreachEmailId: email.id },
+      { outreachEmailId: email.id, candidateProfileId: email.candidateProfileId },
       { jobId: `email-${email.id}-${email.contentVersion}` },
     );
     response.status(202).json({ data: email });

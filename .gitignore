@@ -4,6 +4,7 @@ dist/
 .env.local
 coverage/
 .pnpm-store/
+.tools/
 apps/api/prisma/dev.db
 storage/
 apps/api/storage/

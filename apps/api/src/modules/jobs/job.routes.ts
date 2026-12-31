@@ -6,7 +6,8 @@ import { resolveScopedCandidateProfile } from '../../lib/tenant-context.js';
 import { prisma } from '../../lib/prisma.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import { getJobQueueCounts, enqueueJobDiscovery, enqueueJobVerification } from './job-queue.service.js';
-import { candidateSeniorityExclusions, deriveRoleKeywords, profileSkillSignals } from './job-discovery.service.js';
+import { candidateSeniorityExclusions, deriveRoleKeywords, matchesCandidateExperience, profileSkillSignals } from './job-discovery.service.js';
+import { extractExperienceRange, matchesQualificationRequirement } from './job-requirements-parser.js';
 import { JobApplicationDraftService } from './job-application-draft.service.js';
 import { JobRelevanceService } from './job-relevance.service.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
@@ -108,6 +109,14 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
     });
   }
   if (query.verifiedSince) conditions.push({ lastVerifiedAt: { gte: new Date(query.verifiedSince) } });
+  const hasExplicitSearch = Boolean(query.keyword?.length || query.skills?.length);
+
+  let profileFilterContext: {
+    years: number | null;
+    minExperience: number | null;
+    maxExperience: number | null;
+    educations: Array<{ degree: string }>;
+  } | null = null;
 
   if (query.status === JobStatus.ACTIVE && query.profileFilter) {
     const profile = await resolveScopedCandidateProfile({
@@ -115,12 +124,29 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
         professionalTitle: true,
         totalExperienceYears: true,
         skills: { select: { name: true } },
-        jobPreference: { select: { preferredJobTitles: true } },
+        educations: { select: { degree: true } },
+        jobPreference: { select: { preferredJobTitles: true, minimumExperience: true, maximumExperience: true } },
       },
     });
     const years = profile?.totalExperienceYears == null ? null : Number(profile.totalExperienceYears);
-    if (years != null) {
-      const excludedTitles = candidateSeniorityExclusions(years);
+    const maxExperience =
+      profile?.jobPreference?.maximumExperience == null
+        ? null
+        : Number(profile.jobPreference.maximumExperience);
+    const minExperience =
+      profile?.jobPreference?.minimumExperience == null
+        ? null
+        : Number(profile.jobPreference.minimumExperience);
+    profileFilterContext = {
+      years,
+      minExperience,
+      maxExperience,
+      educations: profile?.educations ?? [],
+    };
+    const seniorityCeiling =
+      maxExperience != null && years != null ? Math.min(years, maxExperience) : maxExperience ?? years;
+    if (seniorityCeiling != null) {
+      const excludedTitles = candidateSeniorityExclusions(seniorityCeiling);
       if (excludedTitles.length) {
         conditions.push({
           AND: excludedTitles.map((title) => ({
@@ -129,15 +155,24 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
         });
       }
     }
+    if (maxExperience != null) {
+      conditions.push({
+        OR: [{ minimumExperience: null }, { minimumExperience: { lte: maxExperience } }],
+      });
+    }
+    if (minExperience != null) {
+      conditions.push({
+        OR: [{ maximumExperience: null }, { maximumExperience: { gte: minExperience } }],
+      });
+    }
 
-    const hasExplicitSearch = Boolean(query.keyword?.length || query.skills?.length);
     if (!hasExplicitSearch && profile) {
       const roleKeywords = deriveRoleKeywords({
         professionalTitle: profile.professionalTitle,
         totalExperienceYears: years,
         skills: profile.skills,
         jobPreference: profile.jobPreference
-          ? { preferredJobTitles: profile.jobPreference.preferredJobTitles, preferredLocations: [], workModes: [], employmentTypes: [], minimumSalaryLpa: null, maximumSalaryLpa: null, minimumExperience: null }
+          ? { preferredJobTitles: profile.jobPreference.preferredJobTitles, preferredLocations: [], workModes: [], employmentTypes: [], minimumSalaryLpa: null, maximumSalaryLpa: null, minimumExperience: null, maximumExperience: maxExperience }
           : null,
       });
       if (roleKeywords.length) {
@@ -167,6 +202,68 @@ jobRouter.get('/jobs', asyncHandler(async (request, response) => {
 
   if (query.sortBy === 'relevance') {
     response.status(200).json(await relevanceService.rankedPage(where, query));
+    return;
+  }
+
+  // When profileFilter is active, also read and filter every job's description and
+  // requiredQualifications for experience and degree requirements (not just structured columns).
+  if (
+    profileFilterContext &&
+    !hasExplicitSearch &&
+    (profileFilterContext.years != null ||
+      profileFilterContext.minExperience != null ||
+      profileFilterContext.maxExperience != null ||
+      profileFilterContext.educations.length > 0)
+  ) {
+    const candidates = await prisma.job.findMany({
+      where,
+      orderBy: [{ [query.sortBy]: query.sortOrder }, { id: 'asc' }],
+      include: { sourceListings: { include: { source: { select: { name: true, supportStatus: true } } } } },
+    });
+    const filtered = candidates.filter((job) => {
+      const minExp = job.minimumExperience == null ? null : Number(job.minimumExperience);
+      const maxExp = job.maximumExperience == null ? null : Number(job.maximumExperience);
+      const expOk = matchesCandidateExperience(
+        {
+          title: job.title,
+          description: job.description,
+          requiredQualifications: job.requiredQualifications,
+          minimumExperience: minExp,
+          maximumExperience: maxExp,
+        },
+        profileFilterContext!.years,
+        profileFilterContext!.maxExperience,
+        profileFilterContext!.minExperience,
+      );
+      if (!expOk) return false;
+      const parsedExperience = extractExperienceRange({
+        description: job.description,
+        requiredQualifications: job.requiredQualifications,
+        minimumExperience: minExp,
+        maximumExperience: maxExp,
+      });
+      const hasProfileExperienceCriteria =
+        profileFilterContext!.years != null ||
+        profileFilterContext!.minExperience != null ||
+        profileFilterContext!.maxExperience != null;
+      if (
+        hasProfileExperienceCriteria &&
+        parsedExperience.minimumExperience == null &&
+        parsedExperience.maximumExperience == null
+      ) {
+        return false;
+      }
+      return matchesQualificationRequirement(
+        { description: job.description, requiredQualifications: job.requiredQualifications },
+        profileFilterContext!.educations,
+      ).matches;
+    });
+    const total = filtered.length;
+    const jobs = filtered.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
+    response.status(200).json({
+      data: jobs,
+      pagination: { page: query.page, pageSize: query.pageSize, total, totalPages: Math.ceil(total / query.pageSize) },
+    });
     return;
   }
 

@@ -130,6 +130,17 @@ extensionRouter.post(
   }),
 );
 
+extensionRouter.get(
+  '/extension/discovery/searches',
+  requireExtensionAuth,
+  asyncHandler(async (request: AuthenticatedExtensionRequest, response) => {
+    const searches = await extensionService.getProfileDiscoverySearches(
+      request.extensionAuth!.candidateProfileId,
+    );
+    response.status(200).json({ data: searches });
+  }),
+);
+
 // ---------- Extension token exchange & refresh ----------
 
 extensionRouter.post(

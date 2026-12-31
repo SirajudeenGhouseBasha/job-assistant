@@ -31,6 +31,10 @@ import { extensionRouter } from './modules/extension/extension.routes.js';
 
 export function createApp() {
   const app = express();
+  app.disable('x-powered-by');
+  if (env.TRUST_PROXY ?? env.NODE_ENV === 'production') {
+    app.set('trust proxy', 1);
+  }
 
   app.use(pinoHttp({ logger }));
   app.use(securityHeaders);

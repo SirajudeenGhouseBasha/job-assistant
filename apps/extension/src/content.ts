@@ -19,6 +19,34 @@ import { startSpaObserver, type SpaObserverHandle } from './spa-observer';
 const CONTENT_LOADED_FLAG = '__aiJobHunterContentLoaded';
 const OBSERVER_KEY = '__aiJobHunterSpaObserver';
 
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Expand only visible job-description "read more" controls; never clicks application controls. */
+async function expandJobDescription() {
+  const descriptionRoots = [
+    document.querySelector('#job-details'),
+    document.querySelector('.jobs-description-content__text'),
+    document.querySelector('.description__text'),
+    document.querySelector('.styles_JDC__dang-inner-html__h0K4t'),
+    document.querySelector('.dang-inner-html'),
+    document.querySelector('.job-desc'),
+    document.querySelector('#jobDescriptionText'),
+    document.querySelector('.jobsearch-jobDescriptionText'),
+  ].filter((element): element is Element => Boolean(element));
+  const candidates = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+  const control = candidates.find((element) => {
+    const label = `${element.textContent ?? ''} ${element.getAttribute('aria-label') ?? ''}`.replace(/\s+/g, ' ').trim();
+    if (!/^(?:read|show|view|see)\s+more\b/i.test(label)) return false;
+    return descriptionRoots.length === 0 || descriptionRoots.some((root) => root.contains(element) || root.parentElement?.contains(element));
+  });
+  if (!control) return false;
+  (control as HTMLElement).click();
+  await wait(150);
+  return true;
+}
+
 if (!(window as any)[CONTENT_LOADED_FLAG]) {
   (window as any)[CONTENT_LOADED_FLAG] = true;
 
@@ -37,6 +65,47 @@ if (!(window as any)[CONTENT_LOADED_FLAG]) {
       }
     });
   };
+
+  const dashboardOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+  if (dashboardOrigins.has(window.location.origin)) {
+    window.addEventListener('message', (event) => {
+      if (
+        event.source !== window ||
+        event.origin !== window.location.origin ||
+        !dashboardOrigins.has(event.origin) ||
+        event.data?.channel !== 'AI_JOB_HUNTER_DASHBOARD' ||
+        event.data?.type !== 'RUN_PROFILE_DISCOVERY' ||
+        typeof event.data?.requestId !== 'string'
+      ) {
+        return;
+      }
+
+      const requestId = event.data.requestId;
+      window.postMessage(
+        { channel: 'AI_JOB_HUNTER_EXTENSION', type: 'DISCOVERY_STARTED', requestId },
+        event.origin,
+      );
+      void chrome.runtime
+        .sendMessage({ type: 'RUN_PROFILE_DISCOVERY' })
+        .then((result: any) => {
+          window.postMessage(
+            { channel: 'AI_JOB_HUNTER_EXTENSION', type: 'DISCOVERY_FINISHED', requestId, result },
+            event.origin,
+          );
+        })
+        .catch((err: unknown) => {
+          window.postMessage(
+            {
+              channel: 'AI_JOB_HUNTER_EXTENSION',
+              type: 'DISCOVERY_FINISHED',
+              requestId,
+              result: { ok: false, error: err instanceof Error ? err.message : 'Extension discovery failed.' },
+            },
+            event.origin,
+          );
+        });
+    });
+  }
 
   startObserver();
   window.addEventListener('beforeunload', () => {
@@ -60,27 +129,59 @@ if (!(window as any)[CONTENT_LOADED_FLAG]) {
       }
 
       if (message?.type === 'EXTRACT_CURRENT_JOB') {
-        const adapter = resolvePortalAdapter(window.location.href);
-        const job = adapter.extractJob(document, window.location.href);
-        sendResponse({
-          ok: Boolean(job),
-          portal: adapter.portal,
-          label: adapter.label,
-          capabilities: adapter.capabilities,
-          job,
-        });
+        void (async () => {
+          await expandJobDescription();
+          const adapter = resolvePortalAdapter(window.location.href);
+          const job = adapter.extractJob(document, window.location.href);
+          sendResponse({
+            ok: Boolean(job),
+            portal: adapter.portal,
+            label: adapter.label,
+            capabilities: adapter.capabilities,
+            job,
+          });
+        })();
         return true;
       }
 
       if (message?.type === 'EXTRACT_SEARCH_RESULTS') {
+        const pageText = (document.body?.innerText ?? '').slice(0, 30_000).toLowerCase();
+        const pathname = window.location.pathname.toLowerCase();
+        const authwallVisible =
+          /\/authwall(?:\/|$)/.test(pathname) ||
+          (/join linkedin|already on linkedin|sign up|sign in to continue/.test(pageText) &&
+            /linkedin/.test(window.location.hostname));
+        const blockedReason =
+          /\/checkpoint\/|\/challenge\/|\/captcha(?:\/|$)/.test(pathname) ||
+          /captcha|verify (?:that )?you(?:'re| are) human|unusual activity|security verification|complete the security check/.test(pageText)
+            ? 'A verification or CAPTCHA challenge is visible. Complete it manually, then start the search again.'
+            : authwallVisible
+              ? 'LinkedIn returned its sign-in wall. Sign in manually in this Chrome profile, then start discovery again.'
+            : /\/(?:login|signin|sign-in|mnjuser\/login|nlogin\/login\.php|account\/login)(?:\/|$)/.test(pathname)
+              ? 'This job site requires you to sign in manually before searching.'
+              : null;
         const adapter = resolvePortalAdapter(window.location.href);
-        const jobs = adapter.extractSearchResults
+        const jobs = !blockedReason && adapter.extractSearchResults
           ? adapter.extractSearchResults(document, window.location.href)
           : [];
+        const cardSelectors: Record<string, string> = {
+          LINKEDIN: 'li.jobs-search-results__list-item, .job-card-container, ul.jobs-search__results-list > li, li[data-occludable-job-id], .base-card, li.scaffold-layout__list-item, li.discovery-templates-entity-item, div[data-view-name="job-card"], div[componentkey^="job-card-component-ref-"]',
+          NAUKRI: '.srp-jobtuple-wrapper, article.jobTuple, .cust-job-tuple',
+          INDEED: '.job_seen_beacon, li > .cardOutline, div[data-jk]',
+        };
         sendResponse({
           ok: jobs.length > 0,
+          blockedReason,
           portal: adapter.portal,
           label: adapter.label,
+          diagnostics: {
+            pathname: window.location.pathname.slice(0, 180),
+            readyState: document.readyState,
+            title: document.title.slice(0, 200),
+            bodyTextLength: document.body?.innerText?.length ?? 0,
+            bodyTextSample: (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 500),
+            cardCandidates: document.querySelectorAll(cardSelectors[adapter.portal] ?? '[data-jk]').length,
+          },
           capabilities: adapter.capabilities,
           jobs,
         });

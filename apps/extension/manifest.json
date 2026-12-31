@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AI Job Hunter — Companion Extension",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "description": "User-initiated job capture, duplicate/match checking, and approval-first form pre-fill for AI Job Hunter. Never extracts cookies or passwords, never auto-submits.",
   "permissions": ["activeTab", "storage", "scripting", "sidePanel"],
   "side_panel": {
@@ -10,7 +10,11 @@
   "host_permissions": [
     "http://localhost:3001/*",
     "http://127.0.0.1:3001/*",
+    "http://localhost:5173/*",
+    "http://127.0.0.1:5173/*",
     "https://www.linkedin.com/*",
+    "https://linkedin.com/*",
+    "https://*.linkedin.com/*",
     "https://www.naukri.com/*",
     "https://in.indeed.com/*",
     "https://www.indeed.com/*",
@@ -29,7 +33,11 @@
   "content_scripts": [
     {
       "matches": [
+        "http://localhost:5173/*",
+        "http://127.0.0.1:5173/*",
         "https://www.linkedin.com/jobs/*",
+        "https://linkedin.com/jobs/*",
+        "https://*.linkedin.com/jobs/*",
         "https://www.naukri.com/*",
         "https://in.indeed.com/*",
         "https://www.indeed.com/*",

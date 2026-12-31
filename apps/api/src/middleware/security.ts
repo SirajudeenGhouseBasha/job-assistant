@@ -85,6 +85,14 @@ export function requireDashboardAuthIfEnabled(
   const path = req.path;
   if (
     path.startsWith('/health') ||
+    path === '/auth/config' ||
+    path === '/auth/register' ||
+    path === '/auth/login' ||
+    path === '/auth/logout' ||
+    path === '/auth/verify-email' ||
+    path === '/auth/password-reset/request' ||
+    path === '/auth/password-reset/confirm' ||
+    path === '/integrations/gmail/callback' ||
     path === '/extension/pair' ||
     path === '/extension/token/refresh' ||
     path === '/extension/portals' ||

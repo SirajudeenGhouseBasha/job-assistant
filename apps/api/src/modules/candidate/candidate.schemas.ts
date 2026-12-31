@@ -78,10 +78,16 @@ export const preferenceSchema = z
     minimumSalaryLpa: z.number().min(0).max(10_000).nullable().optional(),
     maximumSalaryLpa: z.number().min(0).max(10_000).nullable().optional(),
     minimumExperience: z.number().min(0).max(80).nullable().optional(),
+    maximumExperience: z.number().min(0).max(80).nullable().optional(),
     employmentTypes: z.array(z.enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERNSHIP'])).min(1),
   })
   .refine(
     (value) =>
       value.minimumSalaryLpa == null || value.maximumSalaryLpa == null || value.minimumSalaryLpa <= value.maximumSalaryLpa,
     { message: 'Minimum salary cannot exceed maximum salary.', path: ['minimumSalaryLpa'] },
+  )
+  .refine(
+    (value) =>
+      value.minimumExperience == null || value.maximumExperience == null || value.minimumExperience <= value.maximumExperience,
+    { message: 'Minimum experience cannot exceed maximum experience.', path: ['minimumExperience'] },
   );

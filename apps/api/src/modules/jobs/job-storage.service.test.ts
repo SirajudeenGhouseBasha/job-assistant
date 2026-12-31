@@ -18,6 +18,14 @@ vi.mock('../../lib/prisma.js', () => ({
       },
       update: async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) => {
         const index = state.jobs.findIndex((job) => job.id === where.id);
+        if (
+          typeof data.deduplicationKey === 'string' &&
+          state.jobs.some((job, otherIndex) => otherIndex !== index && job.deduplicationKey === data.deduplicationKey)
+        ) {
+          const error = new Error('Unique constraint failed on deduplicationKey.') as Error & { code: string };
+          error.code = 'P2002';
+          throw error;
+        }
         state.jobs[index] = { ...state.jobs[index], ...data, updatedAt: new Date() };
         return state.jobs[index];
       },
@@ -34,6 +42,7 @@ vi.mock('../../lib/prisma.js', () => ({
 }));
 
 import type { NormalizedJob } from './job-normalizer.js';
+import { JobDeduplicationService } from './job-deduplication.service.js';
 import { JobStorageService } from './job-storage.service.js';
 
 const listing = (sourceId: string, provider: string, originalUrl: string): NormalizedJob => ({
@@ -88,5 +97,33 @@ describe('JobStorageService', () => {
     expect(state.jobs[0].sourceProvider).toBe('GREENHOUSE');
     expect(state.listings).toHaveLength(2);
     expect(state.listings.every((item) => item.isAvailable)).toBe(true);
+  });
+
+  it('preserves the existing unique key when a URL match conflicts with another job key', async () => {
+    const incoming = listing('source-ashby', 'ASHBY', 'https://jobs.acme.example/engineer');
+    const collidingKey = new JobDeduplicationService().key(incoming);
+    state.jobs.push(
+      {
+        ...incoming,
+        id: 'job-url-match',
+        deduplicationKey: 'legacy-stable-key',
+        contentFingerprint: 'existing-fingerprint',
+        firstDiscoveredAt: new Date('2026-12-01T00:00:00Z'),
+      },
+      {
+        ...incoming,
+        id: 'job-key-owner',
+        canonicalUrl: 'https://jobs.other.example/engineer',
+        deduplicationKey: collidingKey,
+        contentFingerprint: 'different-fingerprint',
+      },
+    );
+
+    const result = await new JobStorageService().store(incoming);
+
+    expect(result.kind).toBe('updated');
+    expect(result.job.id).toBe('job-url-match');
+    expect(state.jobs[0].deduplicationKey).toBe('legacy-stable-key');
+    expect(state.jobs[1].deduplicationKey).toBe(collidingKey);
   });
 });

@@ -31,11 +31,14 @@ export function getCurrentTenantContext(): TenantContext | undefined {
  * - Outside tenant scope in explicit single-user local development: falls back to `findFirst()`.
  */
 export async function resolveScopedCandidateId(explicitCandidateId?: string): Promise<string> {
-  if (explicitCandidateId) return explicitCandidateId;
   const ctx = storage.getStore();
   if (ctx?.candidateProfileId) {
+    if (explicitCandidateId && explicitCandidateId !== ctx.candidateProfileId) {
+      throw new AppError(403, 'Cross-tenant candidate access denied.');
+    }
     return ctx.candidateProfileId;
   }
+  if (explicitCandidateId) return explicitCandidateId;
   if (env.MULTI_TENANT_AUTH_REQUIRED) {
     throw new AppError(401, 'Missing authenticated tenant context.');
   }
@@ -50,7 +53,10 @@ export async function resolveScopedCandidateProfile<
   T extends Prisma.CandidateProfileFindFirstArgs,
 >(args?: T, explicitCandidateId?: string): Promise<Prisma.CandidateProfileGetPayload<T> | null> {
   const ctx = storage.getStore();
-  const targetId = explicitCandidateId ?? ctx?.candidateProfileId;
+  if (ctx?.candidateProfileId && explicitCandidateId && explicitCandidateId !== ctx.candidateProfileId) {
+    throw new AppError(403, 'Cross-tenant candidate access denied.');
+  }
+  const targetId = ctx?.candidateProfileId ?? explicitCandidateId;
   if (targetId) {
     return prisma.candidateProfile.findUnique({
       ...(args as Prisma.CandidateProfileFindUniqueArgs),

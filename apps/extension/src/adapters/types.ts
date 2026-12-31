@@ -46,20 +46,38 @@ export function parseExperienceRange(
   text: string,
 ): { minimumExperience: number | null; maximumExperience: number | null } {
   const clean = text.replace(/\u2013|\u2014/g, '-');
-  const range = clean.match(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:\+?\s*)?(?:yrs?|years?)\b/i);
+  const toYears = (amount: string, unit: string) =>
+    unit.toLowerCase().startsWith('month') || unit.toLowerCase().startsWith('mo')
+      ? Number(amount) / 12
+      : Number(amount);
+  const valid = (value: number) => Number.isFinite(value) && value >= 0 && value <= 50;
+  const range = clean.match(
+    /(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:\+?\s*)?(years?|yrs?|months?|mos?)\b/i,
+  );
   if (range) {
-    const min = Number(range[1]);
-    const max = Number(range[2]);
-    if (Number.isFinite(min) && Number.isFinite(max) && min >= 0 && max >= min && max <= 50) {
+    const min = toYears(range[1], range[3]);
+    const max = toYears(range[2], range[3]);
+    if (valid(min) && valid(max) && max >= min) {
       return { minimumExperience: min, maximumExperience: max };
     }
   }
-  const single = clean.match(/(?:min(?:imum)?\s*)?(\d+(?:\.\d+)?)\s*\+\s*(?:yrs?|years?)\b/i);
+  const upper = clean.match(/(?:up to|at most|maximum(?: of)?|max(?:imum)?\s*)\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i);
+  const single = clean.match(/(?:min(?:imum)?|at least|required|experience\s*[:\-]?)?\s*(\d+(?:\.\d+)?)\s*\+\s*(years?|yrs?|months?|mos?)\b/i);
   if (single) {
-    const min = Number(single[1]);
-    if (Number.isFinite(min) && min >= 0 && min <= 50) {
+    const min = toYears(single[1], single[2]);
+    if (valid(min)) {
       return { minimumExperience: min, maximumExperience: null };
     }
+  }
+  const minimum = clean.match(/(?:minimum|min|at least|required|experience\s*[:\-]?)\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i)
+    ?? clean.match(/(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\s+(?:of\s+)?(?:relevant\s+|professional\s+)?experience\b/i);
+  if (minimum) {
+    const min = toYears(minimum[1], minimum[2]);
+    if (valid(min)) return { minimumExperience: min, maximumExperience: upper ? toYears(upper[1], upper[2]) : null };
+  }
+  if (upper) {
+    const max = toYears(upper[1], upper[2]);
+    if (valid(max)) return { minimumExperience: null, maximumExperience: max };
   }
   return { minimumExperience: null, maximumExperience: null };
 }

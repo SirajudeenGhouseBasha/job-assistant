@@ -2,7 +2,6 @@ import type { NextFunction, Request, Response } from 'express';
 
 import { env } from '../../config/env.js';
 import { AppError } from '../../lib/app-error.js';
-import { prisma } from '../../lib/prisma.js';
 import { runWithTenantContext, resolveScopedCandidateId } from '../../lib/tenant-context.js';
 import { asyncHandler } from '../../middleware/async-handler.js';
 import {
@@ -119,11 +118,14 @@ export const enforceMultiTenantAuthIfEnabled = (
   const path = req.path;
   const isPublic =
     path.startsWith('/health') ||
+    path === '/auth/config' ||
     path === '/auth/register' ||
     path === '/auth/login' ||
+    path === '/auth/logout' ||
     path === '/auth/verify-email' ||
     path === '/auth/password-reset/request' ||
     path === '/auth/password-reset/confirm' ||
+    path === '/integrations/gmail/callback' ||
     path === '/extension/portals' ||
     path === '/extension/pair' ||
     path === '/extension/token/refresh';

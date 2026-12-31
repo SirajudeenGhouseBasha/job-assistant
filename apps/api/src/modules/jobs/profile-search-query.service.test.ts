@@ -41,6 +41,7 @@ describe('profile-driven search generation', () => {
     const adzuna = searches.find((search) => search.sourceProvider === 'ADZUNA');
 
     expect(linkedin?.searchUrl).toContain('f_TPR=r86400');
+    expect(linkedin?.searchUrl).toContain('skipRedirect=1');
     expect(indeed?.searchUrl).toContain('in.indeed.com/jobs?q=');
     expect(indeed?.searchUrl).toContain('l=Chennai');
     expect(indeed?.searchUrl).toContain('fromage=1');
@@ -57,5 +58,24 @@ describe('profile-driven search generation', () => {
     expect(searches.some((search) => search.query.includes('React + Node.js'))).toBe(true);
     expect(searches.filter((search) => search.sourceProvider === 'ADZUNA').every((search) => search.mode === 'AUTOMATED')).toBe(true);
     expect(searches.filter((search) => search.sourceProvider === 'LINKEDIN').every((search) => search.mode === 'EXTERNAL_LINK')).toBe(true);
+  });
+
+  it('corrects the common Bengaluru spelling typo before building portal links', () => {
+    const searches = generateProfileSearches({
+      ...profile,
+      currentLocation: 'bangaluru',
+      preference: {
+        preferredJobTitles: profile.preference?.preferredJobTitles ?? [],
+        preferredLocations: [],
+        workModes: profile.preference?.workModes ?? [],
+        employmentTypes: profile.preference?.employmentTypes ?? [],
+        minimumSalaryLpa: profile.preference?.minimumSalaryLpa ?? null,
+        maximumSalaryLpa: profile.preference?.maximumSalaryLpa ?? null,
+        minimumExperience: profile.preference?.minimumExperience ?? null,
+      },
+    });
+    const indeed = searches.find((search) => search.sourceProvider === 'INDEED');
+    expect(indeed?.searchUrl).toContain('l=Bengaluru%20%2F%20Bangalore');
+    expect(indeed?.searchUrl).not.toContain('bangaluru');
   });
 });

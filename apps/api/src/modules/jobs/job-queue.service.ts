@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DiscoveryRunStatus } from '@prisma/client';
 
 import { prisma } from '../../lib/prisma.js';
+import { getCurrentTenantContext } from '../../lib/tenant-context.js';
 import type { JobSearchCriteria } from './job.types.js';
 
 function stableJson(value: unknown): string {
@@ -35,12 +36,20 @@ export async function enqueueJobDiscovery(criteria: JobSearchCriteria, trigger: 
   }
 
   try {
+    const tenant = getCurrentTenantContext();
     await prisma.discoveryRun.create({
       data: { id: runId, trigger, status: DiscoveryRunStatus.QUEUED },
     });
     await getJobDiscoveryQueue().add(
       'discover',
-      { runId, trigger, criteria, lockKey },
+      {
+        runId,
+        trigger,
+        criteria,
+        lockKey,
+        ...(tenant?.candidateProfileId ? { candidateProfileId: tenant.candidateProfileId } : {}),
+        ...(tenant?.userId ? { userId: tenant.userId } : {}),
+      },
       { jobId: runId },
     );
     return { runId, duplicate: false };

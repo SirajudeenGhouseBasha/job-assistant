@@ -3,6 +3,7 @@ import { Worker, type Job } from 'bullmq';
 import { logger } from '../lib/logger.js';
 import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { validateAndRunWorkerTenant } from '../lib/tenant-context.js';
 import { closeJobMatchingQueue } from '../queues/job-matching.queues.js';
 import { JobMatchingService } from '../modules/job-matching/job-matching.service.js';
 
@@ -13,8 +14,22 @@ export async function startJobMatchingWorker() {
   if (worker) return;
   worker = new Worker(
     'job-matching',
-    async (job: Job<{ evaluationId: string }>) =>
-      matchingService.runEvaluation(job.data.evaluationId),
+    async (job: Job<{ evaluationId: string; candidateProfileId?: string; userId?: string }>) => {
+      const evaluation = await prisma.jobMatchEvaluation.findUnique({
+        where: { id: job.data.evaluationId },
+        select: { id: true, candidateProfileId: true },
+      });
+      if (!evaluation) {
+        return { status: 'missing' };
+      }
+      if (job.data.candidateProfileId && job.data.candidateProfileId !== evaluation.candidateProfileId) {
+        throw new Error('Job match evaluation tenant ownership check failed.');
+      }
+      return validateAndRunWorkerTenant(
+        { candidateProfileId: evaluation.candidateProfileId, userId: job.data.userId },
+        () => matchingService.runEvaluation(job.data.evaluationId),
+      );
+    },
     { connection: redis, concurrency: 2 },
   );
   worker.on('failed', (job, error) => {

@@ -27,6 +27,28 @@
     </section>
 
     <main id="sp-main" hidden>
+      <!-- User-initiated capture of visible search results -->
+      <section class="sp-card">
+        <div class="sp-row">
+          <h2 class="sp-h2">Filtered Jobs</h2>
+          <button id="sp-find-profile-jobs" class="sp-btn primary">Find Jobs from My Profile</button>
+        </div>
+        <p class="sp-hint sp-section-hint">Uses the profile-generated LinkedIn, Naukri, and Indeed searches in background tabs, opens each visible posting to read its full details for experience matching, then closes the tabs.</p>
+        <button id="sp-scan-jobs" class="sp-btn secondary sp-scan-current">Scan This Page Instead</button>
+        <div class="sp-filter-row">
+          <label class="sp-filter-label" for="sp-min-fit">Minimum fit</label>
+          <select id="sp-min-fit" class="sp-select">
+            <option value="0">Any score</option>
+            <option value="60">60+</option>
+            <option value="75" selected>75+</option>
+          </select>
+          <label class="sp-check-label"><input id="sp-hide-mismatch" type="checkbox" checked /> Hide mismatches</label>
+        </div>
+        <input id="sp-job-search" class="sp-input" placeholder="Filter by title or company" />
+        <p id="sp-discovery-summary" class="sp-muted sp-discovery-summary">Scan a visible job search page to see matched roles here.</p>
+        <div id="sp-discovered-list" class="sp-discovered-list"></div>
+      </section>
+
       <!-- Queue List -->
       <section class="sp-card">
         <div class="sp-row">

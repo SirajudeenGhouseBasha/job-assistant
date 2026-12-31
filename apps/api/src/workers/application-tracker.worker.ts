@@ -1,7 +1,9 @@
 import { Worker, type Job } from 'bullmq';
 
 import { logger } from '../lib/logger.js';
+import { prisma } from '../lib/prisma.js';
 import { redis } from '../lib/redis.js';
+import { validateAndRunWorkerTenant } from '../lib/tenant-context.js';
 import {
   closeApplicationTrackerQueue,
   getApplicationTrackerQueue,
@@ -18,10 +20,36 @@ export async function startApplicationTrackerWorker() {
     'application-tracker',
     async (job: Job<TrackerQueueJobData>) => {
       if (job.data.action === 'SYNC_GMAIL') {
-        return service.syncGmail();
+        if (job.data.candidateProfileId) {
+          return validateAndRunWorkerTenant(
+            { candidateProfileId: job.data.candidateProfileId, userId: job.data.userId },
+            () => service.syncGmail(),
+          );
+        }
+        const accounts = await prisma.gmailAccount.findMany({
+          where: { status: 'CONNECTED' },
+          select: { candidateProfileId: true },
+        });
+        const results = [];
+        for (const account of accounts) {
+          try {
+            const res = await validateAndRunWorkerTenant(
+              { candidateProfileId: account.candidateProfileId },
+              () => service.syncGmail(),
+            );
+            results.push({ candidateProfileId: account.candidateProfileId, ok: true, res });
+          } catch (error) {
+            logger.warn(
+              { candidateProfileId: account.candidateProfileId, err: error },
+              'Tracker Gmail sync failed for candidate',
+            );
+            results.push({ candidateProfileId: account.candidateProfileId, ok: false });
+          }
+        }
+        return { syncedAccounts: results.length, results };
       }
       if (job.data.action === 'PROCESS_REMINDERS') {
-        return service.processScheduledReminders();
+        return service.processScheduledReminders(job.data.candidateProfileId);
       }
       throw new Error(`Unsupported tracker action: ${String(job.data.action)}`);
     },
