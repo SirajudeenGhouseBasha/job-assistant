@@ -35,7 +35,11 @@ async function expandJobDescription() {
     document.querySelector('#jobDescriptionText'),
     document.querySelector('.jobsearch-jobDescriptionText'),
   ].filter((element): element is Element => Boolean(element));
-  const candidates = Array.from(document.querySelectorAll('button, a, [role="button"]'));
+  const candidates = Array.from(
+    document.querySelectorAll(
+      '.show-more-less-html__button, [data-testid*="show-more"], [data-testid*="read-more"], button, a, [role="button"]',
+    ),
+  );
   const control = candidates.find((element) => {
     const label = `${element.textContent ?? ''} ${element.getAttribute('aria-label') ?? ''}`.replace(/\s+/g, ' ').trim();
     if (!/^(?:read|show|view|see)\s+more\b/i.test(label)) return false;

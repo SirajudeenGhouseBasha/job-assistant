@@ -65,11 +65,15 @@ export const indeedAdapter: PortalAdapter = {
       '.salary-snippet-container',
     ]);
     const description =
-      firstText(doc, ['#jobDescriptionText', '.jobsearch-jobDescriptionText'], 15_000) ||
+      firstText(doc, ['#jobDescriptionText', '[id*="jobDescriptionText"]', '.jobsearch-jobDescriptionText', '[class*="jobDescriptionText"]'], 15_000) ||
       ld?.description ||
       '';
     const meta = `${location ?? ''} ${salaryText} ${description}`;
-    const exp = parseExperienceRange(description);
+    const parsedExp = parseExperienceRange(`${salaryText} ${description}`);
+    const exp = {
+      minimumExperience: ld?.minimumExperience ?? parsedExp.minimumExperience,
+      maximumExperience: ld?.maximumExperience ?? parsedExp.maximumExperience,
+    };
     const salary = parseSalaryRange(`${salaryText} ${description}`);
 
     return {

@@ -105,10 +105,19 @@ async function extractLoadedSearchTab(tabId: number) {
 
 async function extractLoadedJobTab(tabId: number) {
   let lastError: string | null = null;
+  let latest: any = null;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     try {
       const result = await chrome.tabs.sendMessage(tabId, { type: 'EXTRACT_CURRENT_JOB' });
-      if (result?.job) return result;
+      if (result?.job) {
+        latest = result;
+        const descriptionLength = typeof result.job.description === 'string' ? result.job.description.trim().length : 0;
+        const hasExperience = result.job.minimumExperience != null || result.job.maximumExperience != null;
+        // SPA detail pages can expose the heading before the complete body.
+        // Keep polling until the expanded description or an explicit experience
+        // field is available, while retaining the best fallback capture.
+        if (descriptionLength >= 160 || hasExperience) return result;
+      }
     } catch (err) {
       lastError = err instanceof Error ? err.message : String(err);
       if (attempt === 0) {
@@ -119,7 +128,7 @@ async function extractLoadedJobTab(tabId: number) {
     }
     await delay(500);
   }
-  return { ok: false, error: lastError ?? 'The job detail page did not expose a readable job posting.' };
+  return latest ?? { ok: false, error: lastError ?? 'The job detail page did not expose a readable job posting.' };
 }
 
 async function captureJobDetail(job: any) {
@@ -134,6 +143,10 @@ async function captureJobDetail(job: any) {
     const result = await extractLoadedJobTab(tabId);
     const detail = result?.job;
     if (!detail || detail.sourceProvider !== job.sourceProvider) return job;
+    const detailWasEnriched =
+      (typeof detail.description === 'string' && detail.description.length > (job.description?.length ?? 0)) ||
+      detail.minimumExperience != null ||
+      detail.maximumExperience != null;
     return {
       ...job,
       ...detail,
@@ -148,7 +161,13 @@ async function captureJobDetail(job: any) {
       salaryCurrency: detail.salaryCurrency ?? job.salaryCurrency ?? null,
       salaryPeriod: detail.salaryPeriod ?? job.salaryPeriod ?? null,
       sourceLimitations: [
-        ...new Set([...(job.sourceLimitations ?? []), ...(detail.sourceLimitations ?? []), 'Full job-detail page captured before profile matching.']),
+        ...new Set([
+          ...(job.sourceLimitations ?? []),
+          ...(detail.sourceLimitations ?? []),
+          detailWasEnriched
+            ? 'Full job-detail page captured before profile matching.'
+            : 'Job-detail page opened, but no additional experience evidence was exposed by the portal.',
+        ]),
       ],
     };
   } catch {
@@ -504,6 +523,12 @@ chrome.runtime.onMessage.addListener((message: any, sender: any, sendResponse: (
           body: JSON.stringify({ items: message.jobs }),
         });
         sendResponse({ ok: true, data });
+        return;
+      }
+
+      if (message?.type === 'ENRICH_VISIBLE_JOBS') {
+        const jobs = Array.isArray(message.jobs) ? message.jobs.slice(0, 25) : [];
+        sendResponse({ ok: true, jobs: await enrichPortalJobs(jobs) });
         return;
       }
 

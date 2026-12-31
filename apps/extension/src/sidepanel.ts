@@ -131,16 +131,18 @@ async function scanVisibleJobs() {
       setNotice('No visible job cards found. Open a supported job search page and try again.', 'info');
       return;
     }
-    const imported = await sendBg({ type: 'BATCH_IMPORT_JOBS', jobs: extracted.jobs });
+    const enriched = await sendBg({ type: 'ENRICH_VISIBLE_JOBS', jobs: extracted.jobs });
+    const jobs = Array.isArray(enriched?.jobs) ? enriched.jobs : extracted.jobs;
+    const imported = await sendBg({ type: 'BATCH_IMPORT_JOBS', jobs });
     if (!imported?.ok || !Array.isArray(imported.data?.results)) {
       setNotice(imported?.error || 'Could not score the visible jobs.', 'err');
       return;
     }
-    discoveredJobs = mapImportedJobs(imported.data.results, extracted.jobs);
+    discoveredJobs = mapImportedJobs(imported.data.results, jobs);
     await chrome.storage.local.set({ discoveredJobs });
     renderDiscoveredJobs();
     const failed = Number(imported.data.failed) || 0;
-    setNotice(`Scanned ${extracted.jobs.length} visible jobs. ${discoveredJobs.length} scored; ${failed} could not be imported.`, 'ok');
+    setNotice(`Read full details for ${jobs.length} visible jobs. ${discoveredJobs.length} scored; ${failed} could not be imported.`, 'ok');
   } catch (err) {
     setNotice(err instanceof Error ? err.message : 'Could not scan visible jobs.', 'err');
   } finally {

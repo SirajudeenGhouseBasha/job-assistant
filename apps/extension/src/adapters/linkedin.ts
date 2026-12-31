@@ -76,6 +76,8 @@ export const linkedinAdapter: PortalAdapter = {
           '#job-details',
           '.jobs-description-content__text',
           '.description__text',
+        '.jobs-description',
+        '[data-job-details]',
           'article',
         ],
         15_000,
@@ -86,7 +88,11 @@ export const linkedinAdapter: PortalAdapter = {
       '.compensation__salary',
     ]);
     const meta = `${location ?? ''} ${insightText} ${description}`;
-    const exp = parseExperienceRange(meta);
+    const parsedExp = parseExperienceRange(meta);
+    const exp = {
+      minimumExperience: ld?.minimumExperience ?? parsedExp.minimumExperience,
+      maximumExperience: ld?.maximumExperience ?? parsedExp.maximumExperience,
+    };
     const salary = parseSalaryRange(`${insightText} ${description}`);
 
     return {
