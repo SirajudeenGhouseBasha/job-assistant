@@ -35,6 +35,7 @@ describe('JobDiscoveryService provider isolation', () => {
         minimumSalaryLpa: 8,
         maximumSalaryLpa: 12,
         minimumExperience: 2,
+        maximumExperience: 5,
       },
     });
     mocks.sourceFindMany.mockReset().mockResolvedValue([

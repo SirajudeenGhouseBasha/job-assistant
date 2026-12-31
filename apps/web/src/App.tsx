@@ -68,6 +68,7 @@ type Profile = Record<string, any> & {
 
 async function api<T>(path: string, options?: RequestInit): Promise<T> {
   const response = await fetch(`${API}${path}`, {
+    credentials: 'include',
     headers:
       options?.body instanceof FormData
         ? undefined
@@ -145,7 +146,9 @@ export function App() {
   const notificationsQuery = useQuery({
     queryKey: ['header-notifications'],
     queryFn: async () => {
-      const response = await fetch(`${API}/tracker/notifications?unreadOnly=true`);
+      const response = await fetch(`${API}/tracker/notifications?unreadOnly=true`, {
+        credentials: 'include',
+      });
       if (!response.ok) return { unreadCount: 0 };
       const body = await response.json();
       return { unreadCount: Number(body?.unreadCount ?? 0) };
@@ -628,6 +631,9 @@ function ProfileForm({
           </label>
         </Card>
         <SaveButton pending={save.isPending} />
+        {save.isSuccess && (
+          <p className="text-xs font-medium text-emerald-700">Job preferences saved.</p>
+        )}
         {save.isError && <InlineError error={save.error} />}
       </form>
     </section>
@@ -842,6 +848,7 @@ function Preferences({
             minimumSalaryLpa: f.get('minSalary') ? Number(f.get('minSalary')) : null,
             maximumSalaryLpa: f.get('maxSalary') ? Number(f.get('maxSalary')) : null,
             minimumExperience: f.get('minExperience') ? Number(f.get('minExperience')) : null,
+            maximumExperience: f.get('maxExperience') ? Number(f.get('maxExperience')) : null,
             employmentTypes: Array.from(f.getAll('employment')),
           });
         }}
@@ -874,9 +881,20 @@ function Preferences({
               label="Minimum experience (years)"
               name="minExperience"
               type="number"
+              step="0.5"
               value={preference?.minimumExperience}
             />
+            <Input
+              label="Maximum experience (years)"
+              name="maxExperience"
+              type="number"
+              step="0.5"
+              value={preference?.maximumExperience}
+            />
           </div>
+          <p className="mt-2 text-xs text-slate-500">
+            Job discovery and profile filtering will read each job&apos;s qualifications and description to exclude roles requiring more than your maximum experience or higher mandatory degrees.
+          </p>
           <div className="mt-5 grid gap-3 md:grid-cols-2">
             <Checkboxes
               label="Work mode"
@@ -893,6 +911,9 @@ function Preferences({
           </div>
         </Card>
         <SaveButton pending={save.isPending} />
+        {save.isSuccess && (
+          <p className="text-xs font-medium text-emerald-700">Job preferences saved.</p>
+        )}
         {save.isError && <InlineError error={save.error} />}
       </form>
     </section>

@@ -31,6 +31,7 @@ export class JobSearchService {
             minimumSalaryLpa: true,
             maximumSalaryLpa: true,
             minimumExperience: true,
+            maximumExperience: true,
           },
         },
       },
@@ -51,6 +52,7 @@ export class JobSearchService {
         minimumSalaryLpa: asNumber(profile.jobPreference.minimumSalaryLpa),
         maximumSalaryLpa: asNumber(profile.jobPreference.maximumSalaryLpa),
         minimumExperience: asNumber(profile.jobPreference.minimumExperience),
+        maximumExperience: asNumber(profile.jobPreference.maximumExperience),
       } : null,
     };
     return { id: profile.id, input };

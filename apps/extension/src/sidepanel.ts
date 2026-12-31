@@ -12,6 +12,21 @@ let queueState: PersistedQueueState = {
   lastError: null,
 };
 
+interface DiscoveredJob {
+  jobId: string;
+  title: string;
+  companyName: string;
+  location: string | null;
+  sourceProvider: string;
+  url: string;
+  score: number | null;
+  isHardMismatch: boolean;
+  mismatchReason: string | null;
+  reasons: string[];
+}
+
+let discoveredJobs: DiscoveredJob[] = [];
+
 function setNotice(text: string, tone: 'info' | 'ok' | 'err' = 'info') {
   const box = el<HTMLDivElement>('sp-notice');
   box.textContent = text;
@@ -21,6 +36,144 @@ function setNotice(text: string, tone: 'info' | 'ok' | 'err' = 'info') {
 
 function sendBg(payload: Record<string, unknown>) {
   return chrome.runtime.sendMessage(payload);
+}
+
+function mapImportedJobs(results: any[], sourceJobs: any[]): DiscoveredJob[] {
+  return results.flatMap((result: any, index: number) => {
+    const source = sourceJobs[index];
+    if (!result.ok || !source) return [];
+    const relevance = result.relevance;
+    return [{
+      jobId: result.jobId,
+      title: result.title || source.title,
+      companyName: result.companyName || source.companyName,
+      location: source.location ?? null,
+      sourceProvider: source.sourceProvider,
+      url: source.applicationUrl || source.originalUrl,
+      score: typeof relevance?.score === 'number' ? relevance.score : null,
+      isHardMismatch: relevance?.isHardMismatch === true,
+      mismatchReason: relevance?.mismatchReason ?? null,
+      reasons: Array.isArray(relevance?.reasons) ? relevance.reasons : [],
+    } satisfies DiscoveredJob];
+  });
+}
+
+function renderDiscoveredJobs() {
+  const list = el<HTMLDivElement>('sp-discovered-list');
+  const summary = el<HTMLParagraphElement>('sp-discovery-summary');
+  const minFit = Number(el<HTMLSelectElement>('sp-min-fit').value) || 0;
+  const hideMismatch = el<HTMLInputElement>('sp-hide-mismatch').checked;
+  const query = el<HTMLInputElement>('sp-job-search').value.trim().toLocaleLowerCase();
+  const filtered = discoveredJobs
+    .filter((job) => (job.score ?? 0) >= minFit)
+    .filter((job) => !hideMismatch || !job.isHardMismatch)
+    .filter((job) => !query || `${job.title} ${job.companyName}`.toLocaleLowerCase().includes(query))
+    .sort((a, b) => (b.score ?? -1) - (a.score ?? -1));
+
+  summary.textContent = discoveredJobs.length
+    ? `Showing ${filtered.length} of ${discoveredJobs.length} visible jobs · sorted by profile fit`
+    : 'Scan a visible job search page to see matched roles here.';
+  list.replaceChildren();
+
+  if (discoveredJobs.length && filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'sp-discovered-empty';
+    empty.textContent = 'No captured jobs meet these filters. Lower the fit score or show mismatches.';
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const job of filtered) {
+    const card = document.createElement('article');
+    card.className = 'sp-discovered-item';
+    const head = document.createElement('div');
+    head.className = 'sp-discovered-head';
+    const title = document.createElement('strong');
+    title.className = 'sp-discovered-title';
+    title.textContent = job.title;
+    const fit = document.createElement('span');
+    fit.className = `sp-fit${(job.score ?? 0) < 60 ? ' low' : ''}`;
+    fit.textContent = job.score == null ? 'Fit n/a' : `Fit ${job.score}`;
+    head.append(title, fit);
+    card.appendChild(head);
+
+    const meta = document.createElement('p');
+    meta.className = 'sp-discovered-meta';
+    meta.textContent = [job.companyName, job.location, job.sourceProvider].filter(Boolean).join(' · ');
+    card.appendChild(meta);
+    const reason = job.mismatchReason || job.reasons[0];
+    if (reason) {
+      const detail = document.createElement('p');
+      detail.className = 'sp-discovered-reason';
+      detail.textContent = reason;
+      card.appendChild(detail);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'sp-discovered-actions';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'sp-btn secondary';
+    open.textContent = 'Open job';
+    open.addEventListener('click', () => void chrome.tabs.create({ url: job.url, active: true }));
+    actions.appendChild(open);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function scanVisibleJobs() {
+  const button = el<HTMLButtonElement>('sp-scan-jobs');
+  button.disabled = true;
+  button.textContent = 'Scanning…';
+  try {
+    const extracted = await sendToActiveTab({ type: 'EXTRACT_SEARCH_RESULTS' });
+    if (!extracted?.ok || !Array.isArray(extracted.jobs) || extracted.jobs.length === 0) {
+      setNotice('No visible job cards found. Open a supported job search page and try again.', 'info');
+      return;
+    }
+    const enriched = await sendBg({ type: 'ENRICH_VISIBLE_JOBS', jobs: extracted.jobs });
+    const jobs = Array.isArray(enriched?.jobs) ? enriched.jobs : extracted.jobs;
+    const imported = await sendBg({ type: 'BATCH_IMPORT_JOBS', jobs });
+    if (!imported?.ok || !Array.isArray(imported.data?.results)) {
+      setNotice(imported?.error || 'Could not score the visible jobs.', 'err');
+      return;
+    }
+    discoveredJobs = mapImportedJobs(imported.data.results, jobs);
+    await chrome.storage.local.set({ discoveredJobs });
+    renderDiscoveredJobs();
+    const failed = Number(imported.data.failed) || 0;
+    setNotice(`Read full details for ${jobs.length} visible jobs. ${discoveredJobs.length} scored; ${failed} could not be imported.`, 'ok');
+  } catch (err) {
+    setNotice(err instanceof Error ? err.message : 'Could not scan visible jobs.', 'err');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Scan This Page';
+  }
+}
+
+async function findProfileJobs() {
+  const button = el<HTMLButtonElement>('sp-find-profile-jobs');
+  button.disabled = true;
+  button.textContent = 'Finding profile matches…';
+  try {
+    const response = await sendBg({ type: 'RUN_PROFILE_DISCOVERY' });
+    if (!response?.ok) throw new Error(response?.error || 'Profile search failed.');
+    discoveredJobs = Array.isArray(response.data?.jobs) ? response.data.jobs : [];
+    await chrome.storage.local.set({ discoveredJobs });
+    renderDiscoveredJobs();
+    const notes = (response.data?.portals ?? [])
+      .filter((portal: any) => portal.note)
+      .map((portal: any) => `${portal.provider}: ${portal.note}`);
+    setNotice(
+      `Profile search finished: ${response.data?.importedJobs ?? discoveredJobs.length} job(s) saved from ${response.data?.searchCount ?? 0} search page(s).${notes.length ? ` ${notes.join(' ')}` : ''}`,
+      notes.length ? 'info' : 'ok',
+    );
+  } catch (err) {
+    setNotice(err instanceof Error ? err.message : 'Profile search could not start.', 'err');
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Find Jobs from My Profile';
+  }
 }
 
 async function activeTab(): Promise<{ id: number; url?: string }> {
@@ -106,7 +259,7 @@ function renderQueue() {
       : 'Policy: Review all filled fields carefully. Explicit approval required before submission.';
   el('sp-resume-card').hidden = false;
   el('sp-evidence-card').hidden = false;
-  el('sp-adapter-health').textContent = `Adapter: ${item.platform.id} · v0.2.0 (${item.platform.automatedSubmission === 'MANUAL_HANDOFF_ONLY' ? 'manual handoff' : 'approval-gated'})`;
+  el('sp-adapter-health').textContent = `Adapter: ${item.platform.id} · v0.2.1 (${item.platform.automatedSubmission === 'MANUAL_HANDOFF_ONLY' ? 'manual handoff' : 'approval-gated'})`;
 }
 
 function renderFormReview(data: {
@@ -200,13 +353,16 @@ async function refreshAll(syncQueue = true) {
       setNotice(`Showing cached queue (${qRes.offlineError})`, 'info');
     }
   }
+  const stored = await chrome.storage.local.get(['discoveredJobs']);
+  discoveredJobs = Array.isArray(stored.discoveredJobs) ? stored.discoveredJobs : [];
+  renderDiscoveredJobs();
   const syncRes = await sendBg({ type: 'GET_SYNC_STATS' }).catch(() => null);
   if (syncRes?.ok && syncRes.stats) {
     const s = syncRes.stats;
     const item = selectedItem();
     const base = item
-      ? `Adapter: ${item.platform.id} · v0.2.0`
-      : 'Extension v0.2.0';
+      ? `Adapter: ${item.platform.id} · v0.2.1`
+      : 'Extension v0.2.1';
     el('sp-adapter-health').textContent = `${base} · Sync: ${s.synced} ok / ${s.pending} pending / ${s.failed} failed`;
   }
 }
@@ -233,6 +389,11 @@ async function updateStatus(
 }
 
 el('sp-sync-queue').addEventListener('click', () => void refreshAll(true));
+el('sp-find-profile-jobs').addEventListener('click', () => void findProfileJobs());
+el('sp-scan-jobs').addEventListener('click', () => void scanVisibleJobs());
+el<HTMLSelectElement>('sp-min-fit').addEventListener('change', renderDiscoveredJobs);
+el<HTMLInputElement>('sp-hide-mismatch').addEventListener('change', renderDiscoveredJobs);
+el<HTMLInputElement>('sp-job-search').addEventListener('input', renderDiscoveredJobs);
 el('sp-open-dashboard').addEventListener('click', () => {
   void chrome.tabs.create({ url: DASHBOARD_URL, active: true });
 });

@@ -233,6 +233,25 @@ describe('Chrome extension compiled content.js portal adapters', () => {
     expect(ind.ok).toBe(true);
     expect(ind.jobs).toHaveLength(1);
     expect(ind.jobs[0].originalUrl).toBe('https://in.indeed.com/viewjob?jk=xyz789');
+
+    const newLinkedIn = await runContentMessage(
+      browser,
+      'https://in.linkedin.com/jobs/search-results/?keywords=react',
+      `<html><body><ul>
+        <li class="scaffold-layout__list-item">
+          <div data-view-name="job-card" data-entity-urn="urn:li:jobPosting:333333">
+            <a class="job-card-list__title--link" href="/jobs/view/frontend-engineer-at-example-333333">Frontend Engineer</a>
+            <div class="artdeco-entity-lockup__subtitle">Example Labs</div>
+            <div class="job-search-card__location">Bengaluru, Karnataka</div>
+          </div>
+        </li>
+      </ul></body></html>` ,
+      { type: 'EXTRACT_SEARCH_RESULTS' },
+    );
+    expect(newLinkedIn.ok).toBe(true);
+    expect(newLinkedIn.jobs).toHaveLength(1);
+    expect(newLinkedIn.jobs[0].externalJobId).toBe('333333');
+    expect(newLinkedIn.jobs[0].companyName).toBe('Example Labs');
   }, 30_000);
 
   it('skips password/OTP/disabled fields, skips sensitive declarations, and never overwrites existing answers', async () => {

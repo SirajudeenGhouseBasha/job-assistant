@@ -45,23 +45,116 @@ export const MAX_VISIBLE_SEARCH_RESULTS = 25;
 export function parseExperienceRange(
   text: string,
 ): { minimumExperience: number | null; maximumExperience: number | null } {
-  const clean = text.replace(/\u2013|\u2014/g, '-');
-  const range = clean.match(/(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:\+?\s*)?(?:yrs?|years?)\b/i);
+  const clean = text
+    .replace(/\u2013|\u2014/g, '-')
+    .replace(/\u00a0/g, ' ')
+    .replace(/\b(?:founded|established|vesting|cliff|equity|rsu|warranty|lease|history of)\b[^.!?\n]*/gi, ' ');
+  const toYears = (amount: string, unit: string) =>
+    unit.toLowerCase().startsWith('month') || unit.toLowerCase().startsWith('mo')
+      ? Number(amount) / 12
+      : Number(amount);
+  const valid = (value: number) => Number.isFinite(value) && value >= 0 && value <= 50;
+  const isOptionalOnly = (index: number, matchText: string) => {
+    const sentenceStart = Math.max(
+      clean.lastIndexOf('.', index - 1),
+      clean.lastIndexOf(';', index - 1),
+      clean.lastIndexOf('!', index - 1),
+      clean.lastIndexOf('?', index - 1),
+      clean.lastIndexOf('\n', index - 1),
+    );
+    const prefix = clean.slice(sentenceStart + 1, index);
+    const after = clean.slice(index + matchText.length);
+    const nextNumber = after.search(/\b\d+(?:\.\d+)?\s*(?:\+|(?:-|to)\s*\d+(?:\.\d+)?)\s*(?:years?|yrs?|months?|mos?)\b/i);
+    const clauseAfter = nextNumber >= 0 ? after.slice(0, nextNumber) : after.slice(0, 180);
+    const context = `${prefix} ${clauseAfter}`;
+    return /\b(preferred|bonus|nice to have|desired|is a plus)\b/i.test(context) &&
+      !/\b(required|required qualification|must have|minimum|at least)\b/i.test(`${prefix} ${clauseAfter}`);
+  };
+  const findRequiredMatch = (pattern: RegExp) => {
+    let offset = 0;
+    while (offset < clean.length) {
+      const match = clean.slice(offset).match(pattern);
+      if (!match || match.index == null) return null;
+      const index = offset + match.index;
+      if (!isOptionalOnly(index, match[0])) return { match, index };
+      offset = index + match[0].length;
+    }
+    return null;
+  };
+  const range = clean.match(
+    /(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)\s*(?:\+?\s*)?(years?|yrs?|months?|mos?)\b/i,
+  );
   if (range) {
-    const min = Number(range[1]);
-    const max = Number(range[2]);
-    if (Number.isFinite(min) && Number.isFinite(max) && min >= 0 && max >= min && max <= 50) {
+    const min = toYears(range[1], range[3]);
+    const max = toYears(range[2], range[3]);
+    if (!isOptionalOnly(range.index ?? 0, range[0]) && valid(min) && valid(max) && max >= min) {
       return { minimumExperience: min, maximumExperience: max };
     }
   }
-  const single = clean.match(/(?:min(?:imum)?\s*)?(\d+(?:\.\d+)?)\s*\+\s*(?:yrs?|years?)\b/i);
-  if (single) {
-    const min = Number(single[1]);
-    if (Number.isFinite(min) && min >= 0 && min <= 50) {
+  const upperCandidate = findRequiredMatch(/(?:up to|at most|maximum(?: of)?|max(?:imum)?\s*)\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i);
+  const singleCandidate = findRequiredMatch(/(?:min(?:imum)?|at least|required|experience\s*[:\-]?)?\s*(\d+(?:\.\d+)?)\s*\+\s*(years?|yrs?|months?|mos?)\b/i);
+  if (singleCandidate) {
+    const min = toYears(singleCandidate.match[1], singleCandidate.match[2]);
+    if (valid(min)) {
       return { minimumExperience: min, maximumExperience: null };
     }
   }
+  const minimumCandidates = [
+    findRequiredMatch(/(?:minimum|min|at least|required|experience\s*[:\-]?)\s*(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\b/i),
+    findRequiredMatch(/(\d+(?:\.\d+)?)\s*(years?|yrs?|months?|mos?)\s+(?:of\s+)?(?:relevant\s+|professional\s+)?experience\b/i),
+  ].filter((candidate): candidate is { match: RegExpMatchArray; index: number } => candidate != null)
+    .sort((left, right) => left.index - right.index);
+  if (minimumCandidates[0]) {
+    const min = toYears(minimumCandidates[0].match[1], minimumCandidates[0].match[2]);
+    if (valid(min)) {
+      const upper = upperCandidate?.match;
+      return { minimumExperience: min, maximumExperience: upper ? toYears(upper[1], upper[2]) : null };
+    }
+  }
+  if (upperCandidate) {
+    const max = toYears(upperCandidate.match[1], upperCandidate.match[2]);
+    if (valid(max)) return { minimumExperience: null, maximumExperience: max };
+  }
   return { minimumExperience: null, maximumExperience: null };
+}
+
+export function parseStructuredExperience(value: unknown): {
+  minimumExperience: number | null;
+  maximumExperience: number | null;
+} {
+  if (typeof value === 'string') return parseExperienceRange(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const parsed = parseStructuredExperience(item);
+      if (parsed.minimumExperience != null || parsed.maximumExperience != null) return parsed;
+    }
+    return { minimumExperience: null, maximumExperience: null };
+  }
+  if (!value || typeof value !== 'object') return { minimumExperience: null, maximumExperience: null };
+  const record = value as Record<string, unknown>;
+  const explicitMinimum = record.minimumExperience ?? record.minimumYears ?? record.minYears;
+  const explicitMaximum = record.maximumExperience ?? record.maximumYears ?? record.maxYears;
+  if (explicitMinimum != null || explicitMaximum != null) {
+    const min = Number(explicitMinimum);
+    const max = Number(explicitMaximum);
+    return {
+      minimumExperience: Number.isFinite(min) && min >= 0 && min <= 50 ? min : null,
+      maximumExperience: Number.isFinite(max) && max >= 0 && max <= 50 ? max : null,
+    };
+  }
+  const months = [record.monthsOfExperience, record.experienceInMonths, record.months]
+    .find((item) => typeof item === 'number' || (typeof item === 'string' && item.trim() !== ''));
+  if (months != null) {
+    const amount = Number(months);
+    if (Number.isFinite(amount) && amount >= 0 && amount <= 600) {
+      return { minimumExperience: Math.round((amount / 12) * 100) / 100, maximumExperience: null };
+    }
+  }
+  return parseExperienceRange(
+    [record.value, record.name, record.description, record.qualifications]
+      .filter((item) => typeof item === 'string')
+      .join(' '),
+  );
 }
 
 export function parseSalaryRange(text: string): {
@@ -168,6 +261,7 @@ export function extractJsonLdJob(doc: Document): Partial<CapturedJobPayload> | n
           : [address?.addressLocality, address?.addressRegion, address?.addressCountry]
               .filter(Boolean)
               .join(', ');
+      const structuredExperience = parseStructuredExperience(target.experienceRequirements);
       return {
         title: cleanText(target.title, 240) || undefined,
         companyName: cleanText(typeof org === 'string' ? org : org?.name, 200) || undefined,
@@ -175,6 +269,7 @@ export function extractJsonLdJob(doc: Document): Partial<CapturedJobPayload> | n
         description: cleanText(String(target.description ?? '').replace(/<[^>]+>/g, ' '), 15_000),
         employmentType: detectEmploymentType(String(target.employmentType ?? '')),
         workArrangement: detectWorkMode(String(target.jobLocationType ?? locationStr)),
+        ...structuredExperience,
       };
     } catch {
       // ignore invalid JSON-LD blocks

@@ -3,6 +3,11 @@ import { z } from 'zod';
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PROCESS_ROLE: z.enum(['all', 'api', 'worker']).default('all'),
+  TRUST_PROXY: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
   API_PORT: z.coerce.number().int().positive().default(3001),
   WEB_ORIGIN: z
     .string()

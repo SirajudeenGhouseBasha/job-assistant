@@ -11,7 +11,10 @@ import { JobDeduplicationService } from '../jobs/job-deduplication.service.js';
 import { JobIngestionService } from '../jobs/job-ingestion.service.js';
 import { canonicalizeJobUrl, JobNormalizer } from '../jobs/job-normalizer.js';
 import { scoreListing, type RelevanceProfile } from '../jobs/job-relevance.js';
+import { extractExperienceRange } from '../jobs/job-requirements-parser.js';
 import { JobSourceRegistryService } from '../jobs/job-source-registry.service.js';
+import { generateProfileSearches, type ProfileSearchInput } from '../jobs/profile-search-query.service.js';
+import { resumeSkillSignals } from '../jobs/resume-skill-signals.js';
 
 export class ExtensionService {
   constructor(
@@ -22,6 +25,73 @@ export class ExtensionService {
     private readonly analyzer: FormFieldAnalyzer = new FormFieldAnalyzer(),
     private readonly mapper: CandidateFieldMapper = new CandidateFieldMapper(),
   ) {}
+
+  async getProfileDiscoverySearches(candidateProfileId: string) {
+    const profile = await prisma.candidateProfile.findUnique({
+      where: { id: candidateProfileId },
+      select: {
+        professionalTitle: true,
+        currentDesignation: true,
+        currentLocation: true,
+        totalExperienceYears: true,
+        expectedCtcLpa: true,
+        skills: { select: { name: true } },
+        resumes: {
+          where: { isActive: true },
+          select: { extraction: { select: { status: true, structuredData: true } } },
+        },
+        jobPreference: {
+          select: {
+            preferredJobTitles: true,
+            preferredLocations: true,
+            workModes: true,
+            employmentTypes: true,
+            minimumSalaryLpa: true,
+            maximumSalaryLpa: true,
+            minimumExperience: true,
+          },
+        },
+      },
+    });
+    if (!profile) throw new AppError(409, 'Create a candidate profile before starting profile search.');
+
+    const input: ProfileSearchInput = {
+      professionalTitle: profile.professionalTitle,
+      currentDesignation: profile.currentDesignation,
+      currentLocation: profile.currentLocation,
+      totalExperienceYears: profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears),
+      expectedCtcLpa: profile.expectedCtcLpa == null ? null : Number(profile.expectedCtcLpa),
+      skills: profile.skills.map((skill) => skill.name),
+      resumeSkills: resumeSkillSignals(profile.resumes),
+      preference: profile.jobPreference
+        ? {
+            ...profile.jobPreference,
+            minimumSalaryLpa:
+              profile.jobPreference.minimumSalaryLpa == null
+                ? null
+                : Number(profile.jobPreference.minimumSalaryLpa),
+            maximumSalaryLpa:
+              profile.jobPreference.maximumSalaryLpa == null
+                ? null
+                : Number(profile.jobPreference.maximumSalaryLpa),
+            minimumExperience:
+              profile.jobPreference.minimumExperience == null
+                ? null
+                : Number(profile.jobPreference.minimumExperience),
+          }
+        : null,
+    };
+
+    const supportedProviders = new Set(['LINKEDIN', 'NAUKRI', 'INDEED']);
+    return generateProfileSearches(input).flatMap((search) => {
+      if (!supportedProviders.has(search.sourceProvider)) return [];
+      return [{
+        sourceProvider: search.sourceProvider,
+        label: search.label,
+        searchUrl: search.searchUrl,
+      }];
+    });
+  }
 
   async importJob(candidateProfileId: string, input: ExtensionJobImportInput) {
     const sourceRow = await this.registry.ensurePortalSource(
@@ -293,7 +363,7 @@ export class ExtensionService {
         currentLocation: true,
         totalExperienceYears: true,
         skills: { select: { name: true } },
-        jobPreference: { select: { preferredJobTitles: true, preferredLocations: true, workModes: true } },
+        jobPreference: { select: { preferredJobTitles: true, preferredLocations: true, workModes: true, minimumExperience: true, maximumExperience: true } },
       },
     });
     if (!profile) return null;
@@ -306,12 +376,38 @@ export class ExtensionService {
       preferredJobTitles: profile.jobPreference?.preferredJobTitles ?? [],
       preferredLocations: profile.jobPreference?.preferredLocations ?? [],
       workModes: profile.jobPreference?.workModes ?? [],
+      preferredMinimumExperience:
+        profile.jobPreference?.minimumExperience == null ? null : Number(profile.jobPreference.minimumExperience),
+      preferredMaxExperience:
+        profile.jobPreference?.maximumExperience == null ? null : Number(profile.jobPreference.maximumExperience),
     };
   }
 
   private async computeRelevanceForJob(candidateProfileId: string, job: any) {
     const profile = await this.loadRelevanceProfile(candidateProfileId);
     if (!profile) return null;
-    return scoreListing(job, profile);
+    const relevance = scoreListing(job, profile);
+    const parsedExperience = extractExperienceRange({
+      description: job.description,
+      requiredQualifications: job.requiredQualifications,
+      minimumExperience: job.minimumExperience == null ? null : Number(job.minimumExperience),
+      maximumExperience: job.maximumExperience == null ? null : Number(job.maximumExperience),
+    });
+    const hasProfileExperienceCriteria =
+      profile.totalExperienceYears != null ||
+      profile.preferredMinimumExperience != null ||
+      profile.preferredMaxExperience != null;
+    if (
+      hasProfileExperienceCriteria &&
+      parsedExperience.minimumExperience == null &&
+      parsedExperience.maximumExperience == null
+    ) {
+      return {
+        ...relevance,
+        isHardMismatch: true,
+        mismatchReason: 'Experience requirement was not found in the complete listing details.',
+      };
+    }
+    return relevance;
   }
 }

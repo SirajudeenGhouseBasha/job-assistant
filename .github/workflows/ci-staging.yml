@@ -1,0 +1,72 @@
+name: CI & Staging Build Verification
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'agents/**']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Typecheck, Build & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      - name: Build shared package
+        run: pnpm --filter @ai-job-hunter/shared build
+
+      - name: Typecheck all packages
+        run: pnpm typecheck
+
+      - name: Build API, Web & Extension
+        run: pnpm build
+
+      - name: Run API tests
+        run: pnpm --filter @ai-job-hunter/api test -- --maxWorkers=1
+        env:
+          NODE_ENV: test
+
+      - name: Upload Chrome Extension staging artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-job-hunter-extension-dist
+          path: apps/extension/dist/
+          retention-days: 14
+
+  docker-build-check:
+    name: Validate Staging Docker Images
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build API Docker image
+        run: docker build -f apps/api/Dockerfile -t ai-job-hunter-api:staging-check .
+
+      - name: Build Web Docker image
+        run: docker build -f apps/web/Dockerfile --build-arg VITE_API_URL=/api/v1 -t ai-job-hunter-web:staging-check .

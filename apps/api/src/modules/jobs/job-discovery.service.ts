@@ -5,6 +5,7 @@ import { AppError } from '../../lib/app-error.js';
 import { logger } from '../../lib/logger.js';
 import { prisma } from '../../lib/prisma.js';
 import { JobNormalizer } from './job-normalizer.js';
+import { extractExperienceRange, matchesQualificationRequirement } from './job-requirements-parser.js';
 import { JobSourceRegistryService } from './job-source-registry.service.js';
 import { JobSearchService } from './job-search.service.js';
 import { JobStorageService } from './job-storage.service.js';
@@ -20,6 +21,7 @@ type CandidateSearchData = {
   expectedCtcLpa?: number | null;
   totalExperienceYears: number | null;
   skills: { name: string }[];
+  educations?: { degree: string }[];
   resumes?: { extraction: { status: string; structuredData: unknown } | null }[];
   jobPreference: {
     preferredJobTitles: string[];
@@ -29,6 +31,7 @@ type CandidateSearchData = {
     minimumSalaryLpa: number | null;
     maximumSalaryLpa: number | null;
     minimumExperience: number | null;
+    maximumExperience: number | null;
   } | null;
 };
 
@@ -257,16 +260,12 @@ function candidateCriteria(profile: CandidateSearchData): JobSearchCriteria {
     workArrangements: preference?.workModes,
     employmentTypes: preference?.employmentTypes,
     minimumExperience: preference?.minimumExperience ?? undefined,
+    maximumExperience: preference?.maximumExperience ?? undefined,
     minimumSalary: minSalary,
     maximumSalary: maxSalary,
     ...(hasSalary ? { salaryCurrency: 'INR' } : {}),
     providerQueries,
   };
-}
-
-function experienceYears(value: string, unit: string) {
-  const amount = Number(value);
-  return unit.toLowerCase().startsWith('month') ? amount / 12 : amount;
 }
 
 export function candidateSeniorityExclusions(years: number) {
@@ -275,35 +274,55 @@ export function candidateSeniorityExclusions(years: number) {
   return excludedTitles;
 }
 
-function descriptionExperience(description: string, pattern: RegExp, valueIndex: number, unitIndex: number) {
-  const match = pattern.exec(description);
-  return match?.[valueIndex] && match[unitIndex]
-    ? experienceYears(match[valueIndex], match[unitIndex])
-    : null;
-}
-
 export function matchesCandidateExperience(
-  job: { title: string; description: string; minimumExperience: number | null },
+  job: {
+    title: string;
+    description: string;
+    requiredQualifications?: string[];
+    minimumExperience: number | null;
+    maximumExperience?: number | null;
+  },
   years: number | null,
+  preferredMaxExperience?: number | null,
+  preferredMinExperience?: number | null,
 ) {
-  if (years == null) return true;
-  if (job.minimumExperience != null && job.minimumExperience > years) return false;
+  const effectiveMax = preferredMaxExperience ?? null;
+  const effectiveMin = preferredMinExperience ?? null;
+  if (years == null && effectiveMax == null && effectiveMin == null) return true;
 
-  const minimumFromDescription =
-    descriptionExperience(job.description, /(?:at least|minimum(?: of)?|more than)\s*(\d+(?:\.\d+)?)\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2) ??
-    descriptionExperience(job.description, /(\d+(?:\.\d+)?)\s*\+\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2) ??
-    descriptionExperience(job.description, /(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*\d+(?:\.\d+)?\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i, 1, 2);
-  if (minimumFromDescription != null && minimumFromDescription > years) return false;
+  const { minimumExperience, maximumExperience } = extractExperienceRange({
+    description: job.description,
+    requiredQualifications: job.requiredQualifications,
+    minimumExperience: job.minimumExperience,
+    maximumExperience: job.maximumExperience ?? null,
+  });
 
-  const maximumFromDescription = descriptionExperience(
-    job.description,
-    /(?:no more than|at most|up to|less than|maximum(?: of)?)\s*(\d+(?:\.\d+)?)\s*(years?|months?)\s*(?:of\s+)?(?:professional\s+)?experience/i,
-    1,
-    2,
-  );
-  if (maximumFromDescription != null && years > maximumFromDescription) return false;
+  // Explicit user max-experience ceiling in Job Preference: exclude any job requiring more than max.
+  if (effectiveMax != null && minimumExperience != null && minimumExperience > effectiveMax) {
+    return false;
+  }
+  if (effectiveMin != null && maximumExperience != null && maximumExperience < effectiveMin) {
+    return false;
+  }
 
-  if (candidateSeniorityExclusions(years).some((term) => job.title.toLocaleLowerCase().includes(term.toLocaleLowerCase()))) return false;
+  // Candidate total experience check against job's required min/max range.
+  if (years != null) {
+    if (minimumExperience != null && minimumExperience > years) return false;
+    if (maximumExperience != null && years > maximumExperience) return false;
+  }
+
+  const seniorityCeiling =
+    effectiveMax != null && years != null
+      ? Math.min(years, effectiveMax)
+      : effectiveMax ?? years;
+  if (
+    seniorityCeiling != null &&
+    candidateSeniorityExclusions(seniorityCeiling).some((term) =>
+      job.title.toLocaleLowerCase().includes(term.toLocaleLowerCase()),
+    )
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -363,6 +382,7 @@ export class JobDiscoveryService {
           expectedCtcLpa: true,
           totalExperienceYears: true,
           skills: { select: { name: true } },
+          educations: { select: { degree: true } },
           resumes: {
             where: { isActive: true },
             select: { extraction: { select: { status: true, structuredData: true } } },
@@ -376,6 +396,7 @@ export class JobDiscoveryService {
               minimumSalaryLpa: true,
               maximumSalaryLpa: true,
               minimumExperience: true,
+              maximumExperience: true,
             },
           },
         },
@@ -392,6 +413,7 @@ export class JobDiscoveryService {
               minimumSalaryLpa: profile.jobPreference.minimumSalaryLpa == null ? null : Number(profile.jobPreference.minimumSalaryLpa),
               maximumSalaryLpa: profile.jobPreference.maximumSalaryLpa == null ? null : Number(profile.jobPreference.maximumSalaryLpa),
               minimumExperience: profile.jobPreference.minimumExperience == null ? null : Number(profile.jobPreference.minimumExperience),
+              maximumExperience: profile.jobPreference.maximumExperience == null ? null : Number(profile.jobPreference.maximumExperience),
             }
           : null,
       });
@@ -450,9 +472,21 @@ export class JobDiscoveryService {
             const normalized = this.normalizer.normalize(raw, source);
             if (!normalized) continue;
             const searchableText = `${normalized.title}\n${normalized.description}`;
+            const preferredMaxExperience =
+              overrides.maximumExperience ??
+              (profile.jobPreference?.maximumExperience == null ? null : Number(profile.jobPreference.maximumExperience));
+            const qualificationCheck = matchesQualificationRequirement(
+              normalized,
+              profile.educations ?? [],
+            );
             const isProfileMatch =
               matchesSearchCriteria(normalized, criteria) &&
-              matchesCandidateExperience(normalized, profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears)) &&
+              matchesCandidateExperience(
+                normalized,
+                profile.totalExperienceYears == null ? null : Number(profile.totalExperienceYears),
+                preferredMaxExperience,
+              ) &&
+              qualificationCheck.matches &&
               matchesProfileSkillSignal(searchableText, profileSkillTerms);
             if (!isProfileMatch && overrides.broadIngest === false) continue;
             if (isProfileMatch) stats.matchedListings += 1;

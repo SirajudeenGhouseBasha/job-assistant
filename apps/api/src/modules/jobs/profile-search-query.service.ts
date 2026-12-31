@@ -20,6 +20,7 @@ export type ProfileSearchInput = {
     minimumSalaryLpa: number | null;
     maximumSalaryLpa: number | null;
     minimumExperience: number | null;
+    maximumExperience?: number | null;
   } | null;
 };
 
@@ -147,14 +148,15 @@ function locationVariants(profile: ProfileSearchInput) {
   const cities = unique([...(profile.preference?.preferredLocations ?? []), profile.currentLocation])
     .filter((value) => !/^(remote|anywhere|global)/i.test(value.trim()));
   const primary = cities[0] ?? 'India';
-  const alias = /\bbengaluru\b/i.test(primary)
-    ? primary.replace(/\bbengaluru\b/gi, 'Bangalore')
-    : /\bbangalore\b/i.test(primary) ? primary.replace(/\bbangalore\b/gi, 'Bengaluru') : null;
+  const correctedPrimary = primary.replace(/\bbangaluru\b/gi, 'Bengaluru');
+  const alias = /\bbengaluru\b/i.test(correctedPrimary)
+    ? correctedPrimary.replace(/\bbengaluru\b/gi, 'Bangalore')
+    : /\bbangalore\b/i.test(correctedPrimary) ? correctedPrimary.replace(/\bbangalore\b/gi, 'Bengaluru') : null;
   const variants: Array<Pick<SearchVariant, 'location' | 'locationVariant'>> = [
-    { location: alias ? `${primary} / ${alias}` : primary, locationVariant: 'city' },
+    { location: alias ? `${correctedPrimary} / ${alias}` : correctedPrimary, locationVariant: 'city' },
   ];
   if (modes.includes('REMOTE')) variants.push({ location: 'Remote, India', locationVariant: 'remote' });
-  if (modes.includes('HYBRID')) variants.push({ location: `Hybrid, ${primary}`, locationVariant: 'hybrid' });
+  if (modes.includes('HYBRID')) variants.push({ location: `Hybrid, ${correctedPrimary}`, locationVariant: 'hybrid' });
   return variants.slice(0, MAX_VARIANTS);
 }
 
@@ -171,6 +173,10 @@ function buildUrl(
         `keywords=${encodeURIComponent(variant.keywords)}`,
         `location=${encodeURIComponent(variant.location)}`,
         'f_TPR=r86400',
+        // LinkedIn currently redirects the classic URL to its AI shell unless
+        // this browser-recognized flag is present. `1` is required; `true`
+        // redirects to the home page for some accounts.
+        'skipRedirect=1',
         ...(experience ? [`f_E=${encodeURIComponent(experience)}`] : []),
         ...(variant.locationVariant === 'remote' ? ['f_WT=2'] : []),
       ].join('&');
@@ -232,6 +238,7 @@ export function generateProfileSearches(profile: ProfileSearchInput): GeneratedS
       workArrangements: profile.preference?.workModes ?? [],
       employmentTypes: profile.preference?.employmentTypes ?? [],
       minimumExperience: profile.preference?.minimumExperience ?? profile.totalExperienceYears,
+      maximumExperience: profile.preference?.maximumExperience ?? null,
       minimumSalaryLpa: profile.preference?.minimumSalaryLpa ?? profile.expectedCtcLpa,
       maximumSalaryLpa: profile.preference?.maximumSalaryLpa,
       postedWithinHours: 24,

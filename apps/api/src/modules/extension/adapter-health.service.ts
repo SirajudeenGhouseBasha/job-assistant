@@ -4,7 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { redactForLog } from '../job-application/security.js';
 import { EXTENSION_PORTAL_CAPABILITIES } from './extension.portals.js';
 
-export const CURRENT_EXTENSION_VERSION = '0.2.0';
+export const CURRENT_EXTENSION_VERSION = '0.2.1';
 export const MIN_SUPPORTED_EXTENSION_VERSION = '0.1.0';
 
 export type AdapterHealthStatus = 'HEALTHY' | 'DEGRADED' | 'UNVERIFIED' | 'UNSUPPORTED';

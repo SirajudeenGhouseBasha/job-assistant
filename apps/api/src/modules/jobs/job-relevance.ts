@@ -3,6 +3,8 @@
  * No Prisma, no network, no I/O. All provider text is treated as inert data.
  */
 
+import { extractExperienceRange, matchesQualificationRequirement } from './job-requirements-parser.js';
+
 /** Prisma Decimal is structurally compatible with this shape. */
 type DecimalLike = number | { toNumber(): number };
 
@@ -14,6 +16,9 @@ export type RelevanceProfile = {
   currentDesignation: string | null;
   currentLocation: string | null;
   totalExperienceYears: number | null;
+  preferredMinimumExperience?: number | null;
+  preferredMaxExperience?: number | null;
+  educations?: Array<{ degree: string }>;
   skills: string[];
   preferredJobTitles: string[];
   preferredLocations: string[];
@@ -24,6 +29,7 @@ export type RelevanceProfile = {
 export type RelevanceListing = {
   title: string;
   description: string;
+  requiredQualifications?: string[];
   location: string | null;
   /** Prisma Job.workArrangement values. */
   workArrangement: WorkModeValue | null;
@@ -50,10 +56,10 @@ export type RelevanceResult = {
 };
 
 export const RELEVANCE_WEIGHTS = {
-  title: 0.3,
-  skill: 0.35,
-  seniority: 0.15,
-  location: 0.2,
+  title: 0.25,
+  skill: 0.2,
+  seniority: 0.45,
+  location: 0.1,
 } as const;
 
 /** Skill aliases seen in saved profiles and public board listings. */
@@ -240,17 +246,50 @@ function seniorityExclusions(years: number) {
 
 function seniorityScore(listing: RelevanceListing, profile: RelevanceProfile) {
   const years = profile.totalExperienceYears;
-  const minimum = asNumber(listing.minimumExperience);
-  const maximum = asNumber(listing.maximumExperience);
+  const maxExp = profile.preferredMaxExperience ?? null;
+  const minExp = profile.preferredMinimumExperience ?? null;
+  const parsed = extractExperienceRange({
+    description: listing.description,
+    requiredQualifications: listing.requiredQualifications,
+    minimumExperience: asNumber(listing.minimumExperience),
+    maximumExperience: asNumber(listing.maximumExperience),
+  });
+  const minimum = parsed.minimumExperience;
+  const maximum = parsed.maximumExperience;
   const title = canonicalRole(listing.title);
-  if (years == null && minimum == null && maximum == null) return { score: 50, mismatch: null };
-
-  if (years != null) {
-    const excluded = seniorityExclusions(years).find((term) => titleHasTerm(title, term));
-    if (excluded) return { score: 0, mismatch: `Title indicates a seniority level (${excluded}) above the saved experience.` };
-    if (minimum != null && minimum > years) return { score: 0, mismatch: `Listing requires more experience (${minimum} years) than the saved profile (${years} years).` };
+  if (years == null && maxExp == null && minimum == null && maximum == null) {
+    return { score: 50, mismatch: null };
   }
-  if (years == null || (minimum == null && maximum == null)) return { score: 50, mismatch: null };
+
+  const ceiling = maxExp != null && years != null ? Math.min(years, maxExp) : maxExp ?? years;
+  if (ceiling != null) {
+    const excluded = seniorityExclusions(ceiling).find((term) => titleHasTerm(title, term));
+    if (excluded) {
+      return { score: 0, mismatch: `Title indicates a seniority level (${excluded}) above your experience limit.` };
+    }
+  }
+  if (maxExp != null && minimum != null && minimum > maxExp) {
+    return { score: 0, mismatch: `Listing requires ${minimum}+ years, exceeding your max experience preference (${maxExp} years).` };
+  }
+  if (minExp != null && maximum != null && maximum < minExp) {
+    return { score: 0, mismatch: `Listing allows up to ${maximum} years, below your minimum experience preference (${minExp} years).` };
+  }
+  if (years != null && minimum != null && minimum > years) {
+    return { score: 0, mismatch: `Listing requires more experience (${minimum} years) than the saved profile (${years} years).` };
+  }
+  if (years != null && maximum != null && years > maximum) {
+    return { score: 0, mismatch: `Listing allows up to ${maximum} years, below the saved profile (${years} years).` };
+  }
+  const qualification = matchesQualificationRequirement(listing, profile.educations ?? []);
+  if (!qualification.matches) {
+    return { score: 0, mismatch: qualification.reason };
+  }
+  if (minimum == null && maximum == null) {
+    // Experience is the primary fit signal. A listing with no parsed evidence
+    // must not outrank a listing whose range is confirmed against the profile.
+    return { score: years == null && minExp == null && maxExp == null ? 50 : 20, mismatch: null };
+  }
+  if (years == null) return { score: 50, mismatch: null };
   if (minimum != null && years >= minimum && (maximum == null || years <= maximum)) return { score: 100, mismatch: null };
   if (minimum != null && years >= minimum) return { score: 85, mismatch: null };
   return { score: years > (maximum ?? years) ? 70 : 50, mismatch: null };

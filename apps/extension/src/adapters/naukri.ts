@@ -54,15 +54,26 @@ export const naukriAdapter: PortalAdapter = {
       firstText(doc, ['.styles_jhc__location__W_pVs', '.locWdth', '.location']) ||
       ld?.location ||
       null;
-    const expText = firstText(doc, ['.styles_jhc__exp__k_giM', '.expwdth', '.experience']);
+    const expText = firstText(doc, [
+      '.styles_jhc__exp__k_giM',
+      '.styles_jhc__exp__k_giM span',
+      '.expwdth',
+      '.exp-wrap',
+      '[class*="experience"]',
+      '.experience',
+    ]);
     const salaryText = firstText(doc, ['.styles_jhc__salary__jdfEC', '.salary']);
     const description =
-      firstText(doc, ['.styles_JDC__dang-inner-html__h0K4t', '.dang-inner-html', '.job-desc'], 15_000) ||
+      firstText(doc, ['.styles_JDC__dang-inner-html__h0K4t', '.dang-inner-html', '[class*="dang-inner-html"]', '.job-desc', '[class*="job-desc"]'], 15_000) ||
       ld?.description ||
       '';
-    const meta = `${location ?? ''} ${expText} ${salaryText} ${description.slice(0, 1200)}`;
-    const exp = parseExperienceRange(`${expText} ${description.slice(0, 800)}`);
-    const salary = parseSalaryRange(`${salaryText} ${description.slice(0, 800)}`);
+    const meta = `${location ?? ''} ${expText} ${salaryText} ${description}`;
+    const parsedExp = parseExperienceRange(`${expText} ${description}`);
+    const exp = {
+      minimumExperience: ld?.minimumExperience ?? parsedExp.minimumExperience,
+      maximumExperience: ld?.maximumExperience ?? parsedExp.maximumExperience,
+    };
+    const salary = parseSalaryRange(`${salaryText} ${description}`);
 
     return {
       sourceProvider: 'NAUKRI',
@@ -84,7 +95,7 @@ export const naukriAdapter: PortalAdapter = {
   },
   extractSearchResults(doc: Document, url: string): CapturedJobPayload[] {
     const cards = Array.from(
-      doc.querySelectorAll('.srp-jobtuple-wrapper, article.jobTuple, .cust-job-tuple'),
+      doc.querySelectorAll('.srp-jobtuple-wrapper, article.jobTuple, .cust-job-tuple, [class*="jobTuple"], [data-job-id]'),
     ).slice(0, MAX_VISIBLE_SEARCH_RESULTS);
     const seen = new Set<string>();
     const results: CapturedJobPayload[] = [];

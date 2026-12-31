@@ -22,7 +22,12 @@ export class JobStorageService {
     };
 
     if (existing) {
-      const update = existing.sourceProvider === job.sourceProvider ? data : {
+      const update = existing.sourceProvider === job.sourceProvider ? {
+        ...data,
+        // An existing row may have matched by URL/fingerprint while another row
+        // owns the freshly computed fallback key. Keep the persisted unique key.
+        deduplicationKey: existing.deduplicationKey,
+      } : {
         status: data.status,
         lastVerifiedAt: data.lastVerifiedAt,
         contentFingerprint: existing.contentFingerprint ?? fingerprint,
@@ -55,7 +60,10 @@ export class JobStorageService {
       if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
       const racedRecord = await this.findExisting(job, key, fingerprint, identity);
       if (!racedRecord) throw error;
-      const update = racedRecord.sourceProvider === job.sourceProvider ? data : {
+      const update = racedRecord.sourceProvider === job.sourceProvider ? {
+        ...data,
+        deduplicationKey: racedRecord.deduplicationKey,
+      } : {
         status: data.status,
         lastVerifiedAt: data.lastVerifiedAt,
         contentFingerprint: racedRecord.contentFingerprint ?? fingerprint,

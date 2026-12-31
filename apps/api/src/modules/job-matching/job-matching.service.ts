@@ -773,7 +773,7 @@ export class JobMatchingService {
     try {
       await getJobMatchingQueue().add(
         'evaluate-job-match',
-        { evaluationId: evaluation.id },
+        { evaluationId: evaluation.id, candidateProfileId },
         { jobId: `match-${evaluation.id}-${Date.now()}` },
       );
     } catch (error) {

@@ -65,12 +65,16 @@ export const indeedAdapter: PortalAdapter = {
       '.salary-snippet-container',
     ]);
     const description =
-      firstText(doc, ['#jobDescriptionText', '.jobsearch-jobDescriptionText'], 15_000) ||
+      firstText(doc, ['#jobDescriptionText', '[id*="jobDescriptionText"]', '.jobsearch-jobDescriptionText', '[class*="jobDescriptionText"]'], 15_000) ||
       ld?.description ||
       '';
-    const meta = `${location ?? ''} ${salaryText} ${description.slice(0, 1200)}`;
-    const exp = parseExperienceRange(description.slice(0, 1200));
-    const salary = parseSalaryRange(`${salaryText} ${description.slice(0, 800)}`);
+    const meta = `${location ?? ''} ${salaryText} ${description}`;
+    const parsedExp = parseExperienceRange(`${salaryText} ${description}`);
+    const exp = {
+      minimumExperience: ld?.minimumExperience ?? parsedExp.minimumExperience,
+      maximumExperience: ld?.maximumExperience ?? parsedExp.maximumExperience,
+    };
+    const salary = parseSalaryRange(`${salaryText} ${description}`);
 
     return {
       sourceProvider: 'INDEED',
@@ -92,7 +96,7 @@ export const indeedAdapter: PortalAdapter = {
   },
   extractSearchResults(doc: Document, url: string): CapturedJobPayload[] {
     const cards = Array.from(
-      doc.querySelectorAll('.job_seen_beacon, li > .cardOutline, div[data-jk]'),
+      doc.querySelectorAll('.job_seen_beacon, li > .cardOutline, div[data-jk], a[data-jk]'),
     ).slice(0, MAX_VISIBLE_SEARCH_RESULTS);
     const seen = new Set<string>();
     const results: CapturedJobPayload[] = [];
